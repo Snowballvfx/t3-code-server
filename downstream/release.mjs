@@ -1,0 +1,200 @@
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+export function releaseVersion(tag, revision, attempt) {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag))
+    throw new Error("Only official stable release tags are admitted");
+  if (![revision, attempt].every((n) => /^[1-9]\d*$/.test(String(n))))
+    throw new Error("Invalid release revision");
+  return `${tag.slice(1)}-roman.${revision}.${attempt}`;
+}
+
+const run = (command, args, cwd = process.cwd()) =>
+  NodeChildProcess.execFileSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+const git = (...args) => run("git", args);
+const config = JSON.parse(NodeFS.readFileSync(new URL("./config.json", import.meta.url), "utf8"));
+
+export function sha256(bytes) {
+  return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+export function validateAdvance(previous, next) {
+  if (!previous) return;
+  const numbers = (tag) => tag.slice(1).split(".").map(Number);
+  const before = numbers(previous.tag);
+  const after = numbers(next.tag);
+  const changed = after.findIndex((value, index) => value !== before[index]);
+  if (changed >= 0 && after[changed] < before[changed])
+    throw new Error("Upstream release moved backwards");
+  if (previous.tag === next.tag && previous.sha !== next.sha)
+    throw new Error("An admitted upstream tag moved");
+}
+
+export function verifyArtifacts(directory, expectedSource) {
+  const metadata = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(directory, "server-release.json"), "utf8"),
+  );
+  if (!/^\d+\.\d+\.\d+-roman\.\d+\.\d+$/.test(metadata.version ?? ""))
+    throw new Error("Invalid personal artifact version");
+  const expectedName = `t3-${metadata.version}-win32-x64.zip`;
+  const sum = NodeFS.readFileSync(NodePath.join(directory, "SHA256SUMS"), "utf8").trim();
+  const match = /^([a-f0-9]{64})  ([^/\\\r\n]+)$/.exec(sum);
+  if (
+    !match ||
+    match[2] !== expectedName ||
+    sha256(NodeFS.readFileSync(NodePath.join(directory, expectedName))) !== match[1]
+  )
+    throw new Error("Archive integrity check failed");
+  if (metadata.source !== expectedSource)
+    throw new Error("Artifact source does not match the candidate");
+  return metadata;
+}
+
+function prepare() {
+  if (git("status", "--porcelain"))
+    throw new Error("Release preparation requires a clean checkout");
+  const latest = JSON.parse(run("gh", ["api", `repos/${config.upstream}/releases/latest`]));
+  const version = releaseVersion(
+    latest.tag_name,
+    process.env.GITHUB_RUN_NUMBER,
+    process.env.GITHUB_RUN_ATTEMPT,
+  );
+  let previous;
+  try {
+    previous = JSON.parse(NodeFS.readFileSync("downstream/upstream.json", "utf8"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  git(
+    "fetch",
+    "--no-tags",
+    `https://github.com/${config.upstream}.git`,
+    `refs/tags/${latest.tag_name}`,
+  );
+  const upstreamSha = git("rev-parse", "FETCH_HEAD^{commit}");
+  validateAdvance(previous, { tag: latest.tag_name, sha: upstreamSha });
+  if (previous?.tag === latest.tag_name && process.env.FORCE_BUILD !== "true") {
+    NodeFS.appendFileSync(process.env.GITHUB_OUTPUT, "build=false\n");
+    return;
+  }
+  const branch = `personal-builds/${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+  git("switch", "-c", branch);
+  // Git must merge both histories; never choose ours/theirs or discard a conflicting local fix.
+  git(
+    "-c",
+    "user.name=Personal release builder",
+    "-c",
+    "user.email=release@users.noreply.github.com",
+    "merge",
+    "--no-ff",
+    "--no-edit",
+    upstreamSha,
+  );
+  NodeFS.writeFileSync(
+    "downstream/upstream.json",
+    `${JSON.stringify({ tag: latest.tag_name, sha: upstreamSha }, null, 2)}\n`,
+  );
+  git("add", "downstream/upstream.json");
+  git(
+    "-c",
+    "user.name=Personal release builder",
+    "-c",
+    "user.email=release@users.noreply.github.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    `Prepare ${version} from ${latest.tag_name}`,
+  );
+  git("push", "origin", `HEAD:refs/heads/${branch}`);
+  NodeFS.appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `build=true\nref=${git("rev-parse", "HEAD")}\nbranch=${branch}\nversion=${version}\n`,
+  );
+}
+
+function manifest(directory) {
+  const version = process.env.APP_VERSION;
+  if (!/^\d+\.\d+\.\d+-roman\.\d+\.\d+$/.test(version ?? ""))
+    throw new Error("Invalid personal version");
+  const files = NodeFS.readdirSync(directory).filter((name) => /^t3-.*-win32-x64\.zip$/.test(name));
+  if (files.length !== 1 || !files[0].startsWith(`t3-${version}-`))
+    throw new Error("Expected exactly the pinned Windows x64 archive");
+  const provenance = JSON.parse(NodeFS.readFileSync("downstream/upstream.json", "utf8"));
+  const migrations = NodeFS.readFileSync("apps/server/src/persistence/Migrations.ts", "utf8");
+  const ids = [...migrations.matchAll(/\[\s*(\d+)\s*,/g)].map((m) => Number(m[1]));
+  if (!ids.length) throw new Error("Cannot establish the database migration compatibility bound");
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "SHA256SUMS"),
+    files
+      .map((name) => `${sha256(NodeFS.readFileSync(NodePath.join(directory, name)))}  ${name}\n`)
+      .join(""),
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "server-release.json"),
+    `${JSON.stringify(
+      {
+        version,
+        t3code: { databaseMigration: Math.max(...ids) },
+        upstream: provenance,
+        source: git("rev-parse", "HEAD"),
+        repository: config.repository,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+}
+
+function publish(directory) {
+  const metadata = verifyArtifacts(directory, git("rev-parse", "HEAD"));
+  const tag = `v${metadata.version}`;
+  // Creation is immutable: an existing tag/release makes this fail rather than overwriting it.
+  run("gh", [
+    "release",
+    "create",
+    tag,
+    ...NodeFS.readdirSync(directory).map((name) => NodePath.join(directory, name)),
+    "--repo",
+    config.repository,
+    "--target",
+    metadata.source,
+    "--draft",
+    "--title",
+    `Roman Code Server ${metadata.version}`,
+    "--notes",
+    `Unofficial personal server derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Windows x64 only. Official desktop client remains on its own update channel.`,
+  ]);
+  git("fetch", "origin", "main");
+  // A concurrent maintenance change refuses promotion; the public feed stays on the previous release.
+  git("merge-base", "--is-ancestor", "FETCH_HEAD", metadata.source);
+  git("push", "origin", `${metadata.source}:refs/heads/main`);
+  run("gh", [
+    "release",
+    "edit",
+    tag,
+    "--repo",
+    config.repository,
+    "--draft=false",
+    "--prerelease=false",
+    "--latest",
+  ]);
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === NodeURL.pathToFileURL(NodePath.resolve(process.argv[1])).href
+) {
+  const [command, directory = "release-cli"] = process.argv.slice(2);
+  if (command === "prepare") prepare();
+  else if (command === "manifest") manifest(directory);
+  else if (command === "publish") publish(directory);
+  else throw new Error("Expected prepare, manifest or publish");
+}

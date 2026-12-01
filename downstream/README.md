@@ -1,0 +1,47 @@
+# Roman Code Server
+
+An unofficial personal server fork of pingdotgg/t3code. The official desktop client keeps its
+official update channel. The personal server runs as a separate native service with a separate
+data directory and updates from this repository's releases. It does not modify the installed
+desktop application's files.
+
+The app enforces CI-only watch completion by default. `allowPullRequestWatchUntilMerge` can be
+enabled in server preferences for an operator who wants the original merge-hold behavior.
+
+## Release maintenance
+
+`personal-server.yml` checks official stable releases every six hours when the repository variable
+`PERSONAL_AUTOSYNC` is `enabled`. It merges the exact official release commit into a candidate branch
+containing our fixes. It never resets to upstream or selects ours/theirs to hide merge conflicts.
+Unresolved conflicts, failed regression tests, packaging/smoke failures or concurrent changes to
+main stop publication. The previous published release remains available.
+
+The candidate runs lifecycle and native-update regressions on Linux, then builds and smoke-tests
+the self-contained Windows x64 server archive. The archive, SHA256SUMS and server-release.json
+are bound to the candidate commit and upstream commit. A draft is uploaded first; publication
+occurs only after a non-forced main-branch promotion. A failed draft is not the latest release.
+Personal versions use `<upstream>-roman.<workflow run number>.<attempt>`. Source package versions
+remain upstream's versions; APP_VERSION stamps the compiled runtime without recurring version
+merge conflicts. Each release is immutable. Nightly, preview and non-Windows server builds are
+outside this initial channel.
+
+Manual workflow dispatch with `force=true` creates a personal revision when only our fixes changed.
+The server's native update discovery and downloads point at this fork. Existing checksum validation,
+launcher protocol checks, staged migration preflight and rollback remain in control of installation.
+Never republish an official binary under a personal version or point this feed at official binaries:
+that would remove the local behavior fix.
+
+## First cutover
+
+First prove a packaged release against disposable state. Keep automatic synchronization disabled
+until that passes. Migrating the existing environment requires a coherent SQLite backup with its
+WAL, secrets and attachment references while its owner is stopped. Never copy a live database with
+ordinary file copy, run two servers against the same directory, or overwrite the existing profile.
+Keep the official desktop profile and the personal server profile separate, pair through the
+supported connection flow, verify the existing thread/project identities and provider credentials,
+and retain the original profile for rollback. A desktop update can then replace only official
+desktop files; it cannot replace the separate personal server runtime or feed configuration.
+
+New desktop and server versions must pass a client/server compatibility smoke test before cutover.
+A successful server build alone does not prove pairing, browser tools, provider sessions or an
+upgrade from a previous personal release. These are installation acceptance gates, not waived by CI.

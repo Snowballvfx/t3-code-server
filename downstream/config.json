@@ -1,0 +1,5 @@
+{
+  "upstream": "pingdotgg/t3code",
+  "repository": "romanmolotkovsky-pixielabs/roman-code-server",
+  "channel": "stable"
+}

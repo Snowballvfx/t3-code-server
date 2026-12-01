@@ -1,0 +1,136 @@
+name: Personal server release
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build another personal revision even if upstream has not released
+        type: boolean
+        default: false
+  schedule:
+    - cron: "23 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-server-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'romanmolotkovsky-pixielabs/roman-code-server' && (github.event_name == 'workflow_dispatch' || vars.PERSONAL_AUTOSYNC == 'enabled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      build: ${{ steps.candidate.outputs.build }}
+      ref: ${{ steps.candidate.outputs.ref }}
+      branch: ${{ steps.candidate.outputs.branch }}
+      version: ${{ steps.candidate.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+      - name: Merge latest official stable release into an isolated candidate
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_BUILD: ${{ inputs.force }}
+        run: node downstream/release.mjs prepare
+
+  quality:
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/scripts...
+      - name: Check fork release orchestration
+        run: node --test downstream/release.test.mjs
+      - name: Verify lifecycle, updater and compatibility behavior
+        run: >-
+          vp test run
+          packages/contracts/src/settings.test.ts
+          packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts
+          packages/shared/src/cliRelease.test.ts
+          apps/server/src/pullRequest/PullRequestWatchService.test.ts
+          apps/server/src/mcp/toolkits/environment/handlers.test.ts
+          apps/server/src/cloud/npmRelease.test.ts
+          apps/server/src/cloud/selfUpdate.test.ts
+          apps/server/src/cli/update.test.ts
+          apps/server/src/cloud/serviceProtocol.test.ts
+          apps/server/src/cloud/pinnedRuntime.test.ts
+      - name: Check changed source
+        run: vp run check:changed origin/main --concurrency 1
+
+  windows:
+    needs: [prepare, quality]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      APP_VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_TELEMETRY_CHANNEL: dev
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          filter: blob:none
+      - uses: ./.github/actions/setup-ci-deps
+      - name: Build server and matching client bundle
+        run: vp run build:desktop:bundle
+      - name: Build standalone server
+        run: node apps/server/scripts/cli.ts build-exe --verbose --target win-x64
+      - name: Build resource monitor
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+      - name: Package self-contained native updater archive
+        run: >-
+          node scripts/build-cli-archive.ts --platform win --arch x64
+          --version "$env:APP_VERSION"
+          --resource-monitor-dir native/resource-monitor/target/release
+          --output-dir release-cli
+      - name: Smoke-test packaged server
+        shell: pwsh
+        run: |
+          $archive = (Get-ChildItem release-cli/t3-*-win32-x64.zip).FullName
+          node scripts/smoke-cli-archive.ts --archive $archive --expect-version $env:APP_VERSION
+      - name: Bind checksums and migration compatibility to the candidate
+        run: node downstream/release.mjs manifest release-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: personal-server
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [prepare, quality, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: personal-server
+          path: release-cli
+      - name: Publish only the verified candidate without moving an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node downstream/release.mjs publish release-cli
