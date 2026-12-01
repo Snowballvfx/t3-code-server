@@ -89,6 +89,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.ref }}
           filter: blob:none
       - uses: ./.github/actions/setup-ci-deps
+      - name: Expose the cached Vite toolchain to Windows shells
+        shell: bash
+        run: cygpath -w "$HOME/.vite-plus/bin" >> "$GITHUB_PATH"
       - name: Apply unofficial personal branding
         run: node downstream/brand.mjs
       - name: Build server and matching client bundle
