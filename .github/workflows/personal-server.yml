@@ -97,11 +97,16 @@ jobs:
         run: node apps/server/scripts/cli.ts build-exe --verbose --target win-x64
       - name: Build resource monitor
         run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+      - name: Stage the target resource monitor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force cli-resource-monitor/win32-x64 | Out-Null
+          Copy-Item native/resource-monitor/target/release/t3-resource-monitor.exe cli-resource-monitor/win32-x64/
       - name: Package self-contained native updater archive
         run: >-
           node scripts/build-cli-archive.ts --platform win --arch x64
           --version "$env:APP_VERSION"
-          --resource-monitor-dir native/resource-monitor/target/release
+          --resource-monitor-dir cli-resource-monitor
           --output-dir release-cli
       - name: Smoke-test packaged server
         shell: pwsh
