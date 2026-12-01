@@ -1,6 +1,6 @@
-# Roman Code Server
+# T3 Code Server
 
-An unofficial personal server fork of pingdotgg/t3code. The official desktop client keeps its
+An unofficial organization server fork of pingdotgg/t3code. The official desktop client keeps its
 official update channel. The personal server runs as a separate native service with a separate
 data directory and updates from this repository's releases. It does not modify the installed
 desktop application's files.
@@ -26,7 +26,7 @@ The candidate runs lifecycle and native-update regressions on Linux, then builds
 the self-contained Windows x64 server archive. The archive, SHA256SUMS and server-release.json
 are bound to the candidate commit and upstream commit. A draft is uploaded first; publication
 occurs only after a non-forced main-branch promotion. A failed draft is not the latest release.
-Personal versions use `<upstream>-roman.<workflow run number>.<attempt>`. Source package versions
+Personal versions use `<upstream>-snowball.<workflow run number>.<attempt>`. Source package versions
 remain upstream's versions; APP_VERSION stamps the compiled runtime without recurring version
 merge conflicts. Each release is immutable. Nightly, preview and non-Windows server builds are
 outside this initial channel.
@@ -41,7 +41,7 @@ that would remove the local behavior fix.
 
 First prove a packaged release against disposable state. Keep automatic synchronization disabled
 until that passes. `PERSONAL_PUBLISH=enabled` is also required to publish a release; before that,
-the workflow produces a tested Actions artifact only. The build applies its own Roman Code name,
+the workflow produces a tested Actions artifact only. The build applies its own T3 Code Server (unofficial) name,
 wordmark and icons in an isolated checkout without creating recurring branding merge conflicts.
 The bootstrap source includes upstream main at `3763606d` as well as stable `v0.1.13`; subsequent
 automatic syncs admit stable release tags only. Every artifact records the full resulting source SHA.

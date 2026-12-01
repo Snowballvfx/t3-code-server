@@ -1,6 +1,6 @@
-# Roman Code Server
+# T3 Code Server
 
-An **unofficial personal server fork** of [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
+An **unofficial organization server fork** of [pingdotgg/t3code](https://github.com/pingdotgg/t3code).
 This project is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
 
 The official desktop app keeps its official updater. The patched server runs separately,
@@ -18,24 +18,24 @@ using its own profile and native update channel, so a desktop update cannot repl
 
 ## Updates
 
-[Personal server release](https://github.com/romanmolotkovsky-pixielabs/roman-code-server/actions/workflows/personal-server.yml)
+[Server release](https://github.com/Snowballvfx/t3-code-server/actions/workflows/personal-server.yml)
 checks for official stable releases every six hours. It merges the exact release commit into a
 candidate containing our fixes, validates it, builds the Windows x64 server and matching web client,
 smoke-tests the archive, and publishes only a successful candidate. Source conflicts or failed
 checks leave the previous release in place. The fork retains its own release workflows while
 merging upstream application code normally.
 
-[Download releases](https://github.com/romanmolotkovsky-pixielabs/roman-code-server/releases/latest).
+[Download releases](https://github.com/Snowballvfx/t3-code-server/releases/latest).
 Each release includes the Windows x64 archive, `SHA256SUMS`, and `server-release.json` with its
 exact source commit, upstream commit, and database migration bound. The bundled web client has its
-own Roman Code name, wordmark, and icons. The first bootstrap includes upstream main as documented
+own T3 Code Server (unofficial) name, wordmark, and icons. The first bootstrap includes upstream main as documented
 in [maintenance and cutover notes](downstream/README.md); subsequent automatic syncs admit stable
 release tags only.
 
 To build a revision containing only our maintenance changes:
 
 ```sh
-gh workflow run personal-server.yml --repo romanmolotkovsky-pixielabs/roman-code-server -f force=true
+gh workflow run personal-server.yml --repo Snowballvfx/t3-code-server -f force=true
 ```
 
 ## Installation and existing data

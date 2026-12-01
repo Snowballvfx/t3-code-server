@@ -9,7 +9,7 @@ export function releaseVersion(tag, revision, attempt) {
     throw new Error("Only official stable release tags are admitted");
   if (![revision, attempt].every((n) => /^[1-9]\d*$/.test(String(n))))
     throw new Error("Invalid release revision");
-  return `${tag.slice(1)}-roman.${revision}.${attempt}`;
+  return `${tag.slice(1)}-snowball.${revision}.${attempt}`;
 }
 
 const run = (command, args, cwd = process.cwd()) =>
@@ -62,14 +62,14 @@ export function validateAdvance(previous, next) {
 }
 
 export function releaseIsPublished(upstreamTag, publishedTag) {
-  return typeof publishedTag === "string" && publishedTag.startsWith(`${upstreamTag}-roman.`);
+  return typeof publishedTag === "string" && publishedTag.startsWith(`${upstreamTag}-snowball.`);
 }
 
 export function verifyArtifacts(directory, expectedSource) {
   const metadata = JSON.parse(
     NodeFS.readFileSync(NodePath.join(directory, "server-release.json"), "utf8"),
   );
-  if (!/^\d+\.\d+\.\d+-roman\.\d+\.\d+$/.test(metadata.version ?? ""))
+  if (!/^\d+\.\d+\.\d+-snowball\.\d+\.\d+$/.test(metadata.version ?? ""))
     throw new Error("Invalid personal artifact version");
   const expectedName = `t3-${metadata.version}-win32-x64.zip`;
   const sum = NodeFS.readFileSync(NodePath.join(directory, "SHA256SUMS"), "utf8").trim();
@@ -150,7 +150,7 @@ function prepare() {
 
 function manifest(directory) {
   const version = process.env.APP_VERSION;
-  if (!/^\d+\.\d+\.\d+-roman\.\d+\.\d+$/.test(version ?? ""))
+  if (!/^\d+\.\d+\.\d+-snowball\.\d+\.\d+$/.test(version ?? ""))
     throw new Error("Invalid personal version");
   const files = NodeFS.readdirSync(directory).filter((name) => /^t3-.*-win32-x64\.zip$/.test(name));
   if (files.length !== 1 || !files[0].startsWith(`t3-${version}-`))
@@ -196,7 +196,7 @@ function publish(directory) {
     metadata.source,
     "--draft",
     "--title",
-    `Roman Code Server ${metadata.version}`,
+    `T3 Code Server ${metadata.version}`,
     "--notes",
     `Unofficial personal server derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Windows x64 only. Official desktop client remains on its own update channel.`,
   ]);

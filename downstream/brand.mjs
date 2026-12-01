@@ -9,7 +9,7 @@ const requireFromScripts = NodeModule.createRequire(
 );
 const sharp = requireFromScripts("sharp");
 const svg = Buffer.from(
-  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2459b8"/><path d="M18 49V15h17c18 0 19 23 3 25l12 9H37L26 39v10zm8-18h9c7 0 7-8 0-8h-9z" fill="white"/></svg>',
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2459b8"/><path d="M16 14h32v8H24v6h24v22H16v-8h24v-6H16z" fill="white"/></svg>',
 );
 
 for (const entry of NodeFS.readdirSync("apps/web/src", { recursive: true, withFileTypes: true })) {
@@ -17,19 +17,19 @@ for (const entry of NodeFS.readdirSync("apps/web/src", { recursive: true, withFi
   const file = NodePath.join(entry.parentPath, entry.name);
   const source = NodeFS.readFileSync(file, "utf8");
   if (source.includes("T3 Code"))
-    NodeFS.writeFileSync(file, source.replaceAll("T3 Code", "Roman Code"));
+    NodeFS.writeFileSync(file, source.replaceAll("T3 Code", "T3 Code Server (unofficial)"));
 }
 for (const file of ["apps/web/index.html", "apps/web/public/manifest.webmanifest"]) {
   NodeFS.writeFileSync(
     file,
-    NodeFS.readFileSync(file, "utf8").replaceAll("T3 Code", "Roman Code (unofficial)"),
+    NodeFS.readFileSync(file, "utf8").replaceAll("T3 Code", "T3 Code Server (unofficial)"),
   );
 }
 NodeFS.writeFileSync(
   "apps/web/src/components/T3Wordmark.tsx",
   `import type { SVGProps } from "react";
 export function T3Wordmark(props: SVGProps<SVGSVGElement>) {
-  return <svg {...props} viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-label="Roman Code (unofficial)"><path d="M18 49V15h17c18 0 19 23 3 25l12 9H37L26 39v10zm8-18h9c7 0 7-8 0-8h-9z" fill="currentColor" /></svg>;
+  return <svg {...props} viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-label="T3 Code Server (unofficial)"><path d="M16 14h32v8H24v6h24v22H16v-8h24v-6H16z" fill="currentColor" /></svg>;
 }
 `,
 );
@@ -68,4 +68,4 @@ for (const [directory, prefix] of [
     NodeFS.writeFileSync(`assets/${directory}/${prefix}-${suffix}`, bytes);
   }
 }
-console.log("Applied Roman Code branding to the isolated build checkout.");
+console.log("Applied T3 Code Server (unofficial) branding to the isolated build checkout.");

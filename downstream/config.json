@@ -1,6 +1,6 @@
 {
   "upstream": "pingdotgg/t3code",
-  "repository": "romanmolotkovsky-pixielabs/roman-code-server",
+  "repository": "Snowballvfx/t3-code-server",
   "channel": "stable",
   "bootstrapQualityBase": "3763606d20cd834ebfb419ef1525695b397af793"
 }

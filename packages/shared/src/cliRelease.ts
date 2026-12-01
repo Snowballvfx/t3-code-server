@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
-export const DOWNSTREAM_RELEASE_REPOSITORY = "romanmolotkovsky-pixielabs/roman-code-server";
+export const DOWNSTREAM_RELEASE_REPOSITORY = "Snowballvfx/t3-code-server";
 export const DOWNSTREAM_RELEASE_BASE_URL = `https://github.com/${DOWNSTREAM_RELEASE_REPOSITORY}/releases/download`;
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";

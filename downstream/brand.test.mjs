@@ -7,7 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeTest from "node:test";
 
 NodeTest.test("build overlay replaces names, wordmark and every shipped web icon", () => {
-  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roman-brand-"));
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "server-brand-"));
   try {
     for (const dir of [
       "apps/web/src/components",
@@ -30,7 +30,7 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
     );
     NodeAssert.equal(
       NodeFS.readFileSync(NodePath.join(root, "apps/web/src/copy.ts"), "utf8"),
-      "Roman Code",
+      "T3 Code Server (unofficial)",
     );
     NodeAssert.match(
       NodeFS.readFileSync(NodePath.join(root, "apps/web/index.html"), "utf8"),
@@ -38,7 +38,7 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
     );
     NodeAssert.match(
       NodeFS.readFileSync(NodePath.join(root, "apps/web/src/components/T3Wordmark.tsx"), "utf8"),
-      /Roman Code/,
+      /T3 Code Server (unofficial)/,
     );
     for (const dir of ["apps/web/public", "assets/prod", "assets/dev", "assets/nightly"])
       NodeAssert.equal(

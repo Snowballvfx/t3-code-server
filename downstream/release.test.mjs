@@ -15,14 +15,14 @@ import {
 
 NodeTest.test("a main-branch promotion without publication cannot suppress the next retry", () => {
   NodeAssert.equal(releaseIsPublished("v0.1.14", undefined), false);
-  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.13-roman.6.1"), false);
-  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.14-roman.7.1"), true);
+  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.13-snowball.6.1"), false);
+  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.14-snowball.7.1"), true);
 });
 
 NodeTest.test(
   "a real upstream merge preserves application fixes and the fork's release workflow",
   () => {
-    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roman-merge-"));
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "server-merge-"));
     const git = (...args) =>
       NodeChildProcess.execFileSync("git", args, {
         cwd: root,
@@ -85,7 +85,7 @@ NodeTest.test(
 );
 
 NodeTest.test("admits stable official releases and keeps personal revisions ordered", () => {
-  NodeAssert.equal(releaseVersion("v0.1.13", 2, 1), "0.1.13-roman.2.1");
+  NodeAssert.equal(releaseVersion("v0.1.13", 2, 1), "0.1.13-snowball.2.1");
   for (const tag of ["main", "v0.1.14-nightly.1", "v0.1.14;echo", "../v0.1.14"]) {
     NodeAssert.throws(() => releaseVersion(tag, 2, 1));
   }
@@ -96,7 +96,7 @@ NodeTest.test("admits stable official releases and keeps personal revisions orde
 NodeTest.test("publication rejects corrupted bytes and artifacts from another candidate", () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "personal-release-test-"));
   try {
-    const version = "0.1.13-roman.2.1";
+    const version = "0.1.13-snowball.2.1";
     const archive = `t3-${version}-win32-x64.zip`;
     NodeFS.writeFileSync(NodePath.join(directory, archive), "archive");
     NodeFS.writeFileSync(

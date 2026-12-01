@@ -1,4 +1,4 @@
-name: Personal server release
+name: Server release
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.repository == 'romanmolotkovsky-pixielabs/roman-code-server' && (github.event_name == 'workflow_dispatch' || vars.PERSONAL_AUTOSYNC == 'enabled')
+    if: github.repository == 'Snowballvfx/t3-code-server' && (github.event_name == 'workflow_dispatch' || vars.PERSONAL_AUTOSYNC == 'enabled')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
