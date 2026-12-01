@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as Settings from "../serverSettings.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import {
   resolveTarget,
@@ -83,6 +84,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
+  const settings = yield* Settings.ServerSettingsService;
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -154,6 +156,14 @@ const make = Effect.gen(function* () {
       checksStateAtStart = read?.checksState ?? undefined;
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    const until = watching
+      ? yield* settings.getSettings.pipe(
+          Effect.map((current) =>
+            current.allowPullRequestWatchUntilMerge ? input.until : ("checks" as const),
+          ),
+          Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })),
+        )
+      : undefined;
     yield* engine
       .dispatch({
         type: "thread.pull-request.watch",
@@ -164,7 +174,7 @@ const make = Effect.gen(function* () {
         number: target.number,
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
-        ...(watching && input.until !== undefined && { until: input.until }),
+        ...(watching && until !== undefined && { until }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),

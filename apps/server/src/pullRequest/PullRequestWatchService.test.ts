@@ -5,6 +5,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   type PullRequestSummary,
+  type PullRequestWatchUntil,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
   type ThreadPullRequestLink,
@@ -24,6 +25,7 @@ import {
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";
+import * as Settings from "../serverSettings.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -108,6 +110,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly allowPullRequestWatchUntilMerge?: boolean;
   readonly thread?: PullRequestTestThread | null;
   readonly project?: OrchestrationProjectShell | null;
   readonly readFailure?: PullRequestService.PullRequestError;
@@ -150,18 +153,38 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
             }),
     }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+    Settings.ServerSettingsService.layerTest({
+      allowPullRequestWatchUntilMerge: options.allowPullRequestWatchUntilMerge ?? true,
+    }),
   );
   const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
     Effect.provide(PullRequestWatchService.layer.pipe(Layer.provide(dependencies))),
   );
   return {
     commands,
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (watching: boolean, target: PullRequestTarget, until?: PullRequestWatchUntil) =>
+      service.setWatching({ threadId: THREAD_ID, target, watching, until }),
   };
 });
 
 describe("PullRequestWatchService", () => {
+  it.effect("caps merge watches at checks when the environment disables merge holds", () =>
+    Effect.gen(function* () {
+      for (const until of [undefined, "checks", "merged"] as const) {
+        const harness = yield* makeHarness({ allowPullRequestWatchUntilMerge: false });
+        yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 1 }, until);
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.watch", watching: true, until: "checks" },
+        ]);
+      }
+      const allowed = yield* makeHarness();
+      yield* allowed.setWatching(true, { repository: "t3tools/t3code", number: 1 }, "merged");
+      expect(yield* Ref.get(allowed.commands)).toMatchObject([
+        { type: "thread.pull-request.watch", until: "merged" },
+      ]);
+    }),
+  );
+
   it.effect("links an unlinked watch even while the host has a transient read failure", () =>
     Effect.gen(function* () {
       const cases: ReadonlyArray<readonly [HarnessOptions, boolean | undefined]> = [
@@ -253,10 +276,11 @@ describe("PullRequestWatchService", () => {
       const merged = makeLink(1, { headBranch: "done" });
       const harness = yield* makeHarness({
         readFailure: new PullRequestUnavailableError({ reason: "cli-missing" }),
+        allowPullRequestWatchUntilMerge: false,
         thread: makeThread([
           { ...merged, snapshot: merged.snapshot && { ...merged.snapshot, state: "merged" } },
           makeLink(2, { headBranch: "idle" }),
-          makeLink(3, { headBranch: "watched", watch }),
+          makeLink(3, { headBranch: "watched", watch: { ...watch, until: "merged" } }),
         ]),
       });
       expect(
@@ -269,7 +293,7 @@ describe("PullRequestWatchService", () => {
         yield* harness.setWatching(false, { repository: "t3tools/t3code", number: 3 }),
       ).toMatchObject({ wasWatching: true });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
-        { type: "thread.pull-request.watch", number: 3, watching: true },
+        { type: "thread.pull-request.watch", number: 3, watching: true, until: "checks" },
         { type: "thread.pull-request.watch", number: 3, watching: false },
       ]);
     }),

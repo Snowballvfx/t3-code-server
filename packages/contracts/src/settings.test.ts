@@ -55,6 +55,19 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("pull request watch policy", () => {
+  it("preserves an explicit checks-only policy through settings encoding", () => {
+    expect(decodeServerSettings({}).allowPullRequestWatchUntilMerge).toBe(false);
+    const settings = decodeServerSettings({ allowPullRequestWatchUntilMerge: false });
+    expect(
+      decodeServerSettings(encodeServerSettings(settings)).allowPullRequestWatchUntilMerge,
+    ).toBe(false);
+    expect(decodeServerSettingsPatch({ allowPullRequestWatchUntilMerge: false })).toEqual({
+      allowPullRequestWatchUntilMerge: false,
+    });
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
