@@ -24,7 +24,16 @@ const config = JSON.parse(NodeFS.readFileSync(new URL("./config.json", import.me
 
 export function mergeUpstream(sha, runGit = git) {
   try {
-    runGit("merge", "--no-ff", "--no-commit", sha);
+    runGit(
+      "-c",
+      "user.name=Personal release builder",
+      "-c",
+      "user.email=release@users.noreply.github.com",
+      "merge",
+      "--no-ff",
+      "--no-commit",
+      sha,
+    );
   } catch (error) {
     const conflicts = runGit("diff", "--name-only", "--diff-filter=U");
     if (!conflicts || conflicts.split("\n").some((file) => !file.startsWith(".github/workflows/")))

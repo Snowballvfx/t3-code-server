@@ -46,7 +46,9 @@ NodeTest.test(
       commit("official release");
       const upstream = git("rev-parse", "HEAD");
       git("switch", "personal");
-      mergeUpstream(upstream, git);
+      // Hosted runners have no committer identity. Even --no-commit merges require one.
+      const identitylessGit = (...args) => git("-c", "user.name=", "-c", "user.email=", ...args);
+      mergeUpstream(upstream, identitylessGit);
       commit("merge release");
       NodeAssert.equal(
         NodeFS.readFileSync(NodePath.join(root, "app.txt"), "utf8"),
@@ -67,7 +69,7 @@ NodeTest.test(
       commit("next official release");
       const next = git("rev-parse", "HEAD");
       git("switch", "personal");
-      NodeAssert.throws(() => mergeUpstream(next, git));
+      NodeAssert.throws(() => mergeUpstream(next, identitylessGit));
       NodeAssert.match(git("diff", "--name-only", "--diff-filter=U"), /app.txt/);
     } finally {
       NodeFS.rmSync(root, { recursive: true });
