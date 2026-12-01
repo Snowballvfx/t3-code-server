@@ -62,10 +62,12 @@ function prepare() {
   if (git("status", "--porcelain"))
     throw new Error("Release preparation requires a clean checkout");
   const latest = JSON.parse(run("gh", ["api", `repos/${config.upstream}/releases/latest`]));
-  const published = JSON.parse(run("gh", ["api", `repos/${config.repository}/releases?per_page=100`]))
-    .find((release) => !release.draft && !release.prerelease);
+  const published = JSON.parse(
+    run("gh", ["api", `repos/${config.repository}/releases?per_page=100`]),
+  ).find((release) => !release.draft && !release.prerelease);
   const checkBase = published?.target_commitish ?? config.bootstrapQualityBase;
-  if (!/^[a-f0-9]{40}$/.test(checkBase)) throw new Error("Quality baseline must be an exact source SHA");
+  if (!/^[a-f0-9]{40}$/.test(checkBase))
+    throw new Error("Quality baseline must be an exact source SHA");
   const version = releaseVersion(
     latest.tag_name,
     process.env.GITHUB_RUN_NUMBER,
