@@ -38,7 +38,7 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
     );
     NodeAssert.match(
       NodeFS.readFileSync(NodePath.join(root, "apps/web/src/components/T3Wordmark.tsx"), "utf8"),
-      /T3 Code Server (unofficial)/,
+      /T3 Code Server \(unofficial\)/,
     );
     for (const dir of ["apps/web/public", "assets/prod", "assets/dev", "assets/nightly"])
       NodeAssert.equal(

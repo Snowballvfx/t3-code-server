@@ -1,7 +1,7 @@
 # T3 Code Server
 
 An unofficial organization server fork of pingdotgg/t3code. The official desktop client keeps its
-official update channel. The personal server runs as a separate native service with a separate
+official update channel. The fork server runs as a separate native service with a separate
 data directory and updates from this repository's releases. It does not modify the installed
 desktop application's files.
 
@@ -26,7 +26,7 @@ The candidate runs lifecycle and native-update regressions on Linux, then builds
 the self-contained Windows x64 server archive. The archive, SHA256SUMS and server-release.json
 are bound to the candidate commit and upstream commit. A draft is uploaded first; publication
 occurs only after a non-forced main-branch promotion. A failed draft is not the latest release.
-Personal versions use `<upstream>-snowball.<workflow run number>.<attempt>`. Source package versions
+Fork versions use `<upstream>-snowball.<workflow run number>.<attempt>`. Source package versions
 remain upstream's versions; APP_VERSION stamps the compiled runtime without recurring version
 merge conflicts. Each release is immutable. Nightly, preview and non-Windows server builds are
 outside this initial channel.
@@ -48,10 +48,10 @@ automatic syncs admit stable release tags only. Every artifact records the full 
 Migrating the existing environment requires a coherent SQLite backup with its
 WAL, secrets and attachment references while its owner is stopped. Never copy a live database with
 ordinary file copy, run two servers against the same directory, or overwrite the existing profile.
-Keep the official desktop profile and the personal server profile separate, pair through the
+Keep the official desktop profile and the fork server profile separate, pair through the
 supported connection flow, verify the existing thread/project identities and provider credentials,
 and retain the original profile for rollback. A desktop update can then replace only official
-desktop files; it cannot replace the separate personal server runtime or feed configuration.
+desktop files; it cannot replace the separate fork server runtime or feed configuration.
 
 New desktop and server versions must pass a client/server compatibility smoke test before cutover.
 A successful server build alone does not prove pairing, browser tools, provider sessions or an

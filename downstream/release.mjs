@@ -198,7 +198,7 @@ function publish(directory) {
     "--title",
     `T3 Code Server ${metadata.version}`,
     "--notes",
-    `Unofficial personal server derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Windows x64 only. Official desktop client remains on its own update channel.`,
+    `Unofficial fork server derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Windows x64 only. Official desktop client remains on its own update channel.`,
   ]);
   git("fetch", "origin", "main");
   // A concurrent maintenance change refuses promotion; the public feed stays on the previous release.
