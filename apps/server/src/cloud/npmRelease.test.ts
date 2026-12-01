@@ -36,6 +36,7 @@ const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   publicRegistry: HttpClient.HttpClient = noPublicRegistry,
   npmInstalled = true,
+  releaseBaseUrl?: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -43,7 +44,7 @@ const makeService = Effect.fnUntraced(function* (
   for (const name of ["npm", "npm.cmd"]) {
     yield* fs.writeFileString(path.join(npmBin, name), "", { mode: 0o755 });
   }
-  return yield* NpmRelease.make().pipe(
+  return yield* NpmRelease.make(releaseBaseUrl).pipe(
     Effect.provideService(ProcessRunner.ProcessRunner, { run }),
     Effect.provideService(HttpClient.HttpClient, publicRegistry),
     Effect.provideService(HostProcess.Environment, {
@@ -107,6 +108,46 @@ const spawnFailure = () =>
       cause: new Error("EACCES"),
     }),
   );
+
+it.effect("reads pinned downstream metadata without falling back to official npm", () =>
+  Effect.gen(function* () {
+    const urls: string[] = [];
+    const personalVersion = "0.1.13-roman.1";
+    const service = yield* makeService(
+      () => Effect.die("downstream lookup must never spawn npm"),
+      HttpClient.make((request) => {
+        urls.push(request.url);
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            request.url.includes("v9.9.9")
+              ? new Response("", { status: 404 })
+              : new Response(
+                  JSON.stringify({ version: personalVersion, t3code: { databaseMigration: 42 } }),
+                ),
+          ),
+        );
+      }),
+      true,
+      "https://github.com/acme/personal/releases/download",
+    );
+    expect(yield* service.get({ spec: "latest" })).toEqual({
+      version: personalVersion,
+      databaseMigration: 42,
+    });
+    expect(yield* service.get({ spec: personalVersion })).toEqual({
+      version: personalVersion,
+      databaseMigration: 42,
+    });
+    expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
+    expect(yield* service.get({ spec: "nightly" })).toBeNull();
+    expect(urls).toEqual([
+      "https://github.com/acme/personal/releases/latest/download/server-release.json",
+      `https://github.com/acme/personal/releases/download/v${personalVersion}/server-release.json`,
+      "https://github.com/acme/personal/releases/download/v9.9.9/server-release.json",
+    ]);
+  }),
+);
 
 it.effect.each([
   output("not json"),

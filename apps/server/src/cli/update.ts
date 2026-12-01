@@ -1,6 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
+  DOWNSTREAM_RELEASE_REPOSITORY,
+  DOWNSTREAM_RELEASE_BASE_URL,
   CLI_RELEASE_CHANNELS,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
@@ -113,14 +115,17 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
   channel: CliReleaseChannel,
   explicitGithubToken?: string | undefined,
   retryCommand?: string | undefined,
+  repository?: string | undefined,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const githubToken = resolveGithubToken(explicitGithubToken, environment);
   for (let page = 1; page <= RELEASE_INDEX_MAX_PAGES; page += 1) {
-    const request = HttpClientRequest.get(cliReleaseIndexPageUrl(page)).pipe(
-      HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-    );
+    const request = HttpClientRequest.get(
+      repository === undefined
+        ? cliReleaseIndexPageUrl(page)
+        : `https://api.github.com/repos/${repository}/releases?per_page=100&page=${page}`,
+    ).pipe(HttpClientRequest.setHeader("Accept", "application/vnd.github+json"));
     const authenticatedRequest =
       githubToken === undefined
         ? request
@@ -469,7 +474,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     input.requestedVersion !== undefined
       ? Effect.succeed(input.requestedVersion)
       : mirror === undefined
-        ? resolveNewestVersion(channel, githubToken, retryCommand)
+        ? resolveNewestVersion(channel, githubToken, retryCommand, DOWNSTREAM_RELEASE_REPOSITORY)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
   const targetChannel = cliReleaseChannelOf(targetVersion);
@@ -574,7 +579,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   const releaseBaseUrl =
-    mirror?.feedUrl ?? (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined);
+    mirror?.feedUrl ??
+    (environment[CLI_RELEASE_BASE_URL_ENV]?.trim() || DOWNSTREAM_RELEASE_BASE_URL);
   const runtime = yield* ensurePinnedRuntimeInstalled({
     onProgress: progress.report,
     baseDir: input.baseDir,

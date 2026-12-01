@@ -3,7 +3,11 @@ import {
   ServerNpmReleaseInput,
   type ServerNpmRelease,
 } from "@t3tools/contracts";
-import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import {
+  DOWNSTREAM_RELEASE_BASE_URL,
+  npmReleaseDatabaseMigration,
+  releaseAssetUrl,
+} from "@t3tools/shared/cliRelease";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -55,9 +59,27 @@ function toRelease(spec: string, json: string) {
   });
 }
 
-export const make = Effect.fn("NpmRelease.make")(function* () {
+export const make = Effect.fn("NpmRelease.make")(function* (releaseBaseUrl?: string) {
   const runner = yield* ProcessRunner.ProcessRunner;
   const http = yield* HttpClient.HttpClient;
+  const lookupDownstream = Effect.fn("NpmRelease.lookupDownstream")(function* (
+    spec: string,
+    base: string,
+  ) {
+    if (spec === "nightly") return null;
+    const url =
+      spec === "latest"
+        ? releaseAssetUrl(base.replace(/\/download$/, "/latest/download"), "server-release.json")
+        : releaseAssetUrl(base, `v${spec}`, "server-release.json");
+    const response = yield* http.get(url);
+    if (response.status === 404) return null;
+    if (response.status < 200 || response.status >= 300) {
+      return yield* new ServerNpmReleaseError({
+        reason: "Could not read downstream release metadata.",
+      });
+    }
+    return yield* toRelease(spec, yield* response.text);
+  });
   const lookupPublic = Effect.fn("NpmRelease.lookupPublic")(function* (spec: string) {
     const unreachable = new ServerNpmReleaseError({
       reason: "npm is not installed and the public npm registry could not be reached.",
@@ -79,6 +101,14 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
     capacity: 32,
     timeToLive: Duration.minutes(1),
     lookup: Effect.fn("NpmRelease.lookup")(function* (spec: string) {
+      if (releaseBaseUrl !== undefined)
+        return yield* lookupDownstream(spec, releaseBaseUrl).pipe(
+          Effect.timeout(Duration.seconds(15)),
+          Effect.mapError(
+            () =>
+              new ServerNpmReleaseError({ reason: "Could not read downstream release metadata." }),
+          ),
+        );
       // Without npm there is no configured registry to honor, so use the public one.
       const npmPath = yield* resolveCommandPath("npm");
       if (npmPath === null) return yield* lookupPublic(spec);
@@ -127,6 +157,6 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(NpmRelease, make()).pipe(
+export const layer = Layer.effect(NpmRelease, make(DOWNSTREAM_RELEASE_BASE_URL)).pipe(
   Layer.provide([ProcessRunner.layer, FetchHttpClient.layer]),
 );
