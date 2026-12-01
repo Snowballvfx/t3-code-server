@@ -13,6 +13,9 @@ enabled in server preferences for an operator who wants the original merge-hold 
 `personal-server.yml` checks official stable releases every six hours when the repository variable
 `PERSONAL_AUTOSYNC` is `enabled`. It merges the exact official release commit into a candidate branch
 containing our fixes. It never resets to upstream or selects ours/theirs to hide merge conflicts.
+The fork owns `.github/workflows`: that directory is deliberately retained during each merge,
+so upstream deployment workflows cannot replace this release pipeline. Application-source
+conflicts still stop the merge. This uses only the short-lived repository Actions token.
 Unresolved conflicts, failed regression tests, packaging/smoke failures or concurrent changes to
 main stop publication. The previous published release remains available.
 

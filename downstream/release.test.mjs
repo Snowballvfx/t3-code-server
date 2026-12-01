@@ -3,7 +3,77 @@ import * as NodeTest from "node:test";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { releaseVersion, sha256, verifyArtifacts, validateAdvance } from "./release.mjs";
+import * as NodeChildProcess from "node:child_process";
+import {
+  releaseVersion,
+  sha256,
+  verifyArtifacts,
+  validateAdvance,
+  mergeUpstream,
+} from "./release.mjs";
+
+NodeTest.test(
+  "a real upstream merge preserves application fixes and the fork's release workflow",
+  () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "roman-merge-"));
+    const git = (...args) =>
+      NodeChildProcess.execFileSync("git", args, {
+        cwd: root,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    const commit = (message) => {
+      git("add", ".");
+      git("commit", "-m", message);
+    };
+    const write = (file, value) => NodeFS.writeFileSync(NodePath.join(root, file), value);
+    try {
+      git("init", "--initial-branch=upstream");
+      git("config", "user.name", "Release test");
+      git("config", "user.email", "test@example.invalid");
+      NodeFS.mkdirSync(NodePath.join(root, ".github/workflows"), { recursive: true });
+      write(".github/workflows/release.yml", "original");
+      write("app.txt", "original");
+      commit("base");
+      git("switch", "-c", "personal");
+      write(".github/workflows/release.yml", "personal pipeline");
+      write("fix.txt", "local fix");
+      commit("personal fix");
+      git("switch", "upstream");
+      write(".github/workflows/release.yml", "official pipeline changed");
+      write(".github/workflows/new.yml", "official deployment");
+      write("app.txt", "official update");
+      commit("official release");
+      const upstream = git("rev-parse", "HEAD");
+      git("switch", "personal");
+      mergeUpstream(upstream, git);
+      commit("merge release");
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(root, "app.txt"), "utf8"),
+        "official update",
+      );
+      NodeAssert.equal(NodeFS.readFileSync(NodePath.join(root, "fix.txt"), "utf8"), "local fix");
+      NodeAssert.equal(
+        NodeFS.readFileSync(NodePath.join(root, ".github/workflows/release.yml"), "utf8"),
+        "personal pipeline",
+      );
+      NodeAssert.equal(NodeFS.existsSync(NodePath.join(root, ".github/workflows/new.yml")), false);
+      git("merge-base", "--is-ancestor", upstream, "HEAD");
+      // Both sides now change the same application line: the source conflict must escape.
+      write("app.txt", "personal adjustment");
+      commit("personal adjustment");
+      git("switch", "upstream");
+      write("app.txt", "upstream adjustment");
+      commit("next official release");
+      const next = git("rev-parse", "HEAD");
+      git("switch", "personal");
+      NodeAssert.throws(() => mergeUpstream(next, git));
+      NodeAssert.match(git("diff", "--name-only", "--diff-filter=U"), /app.txt/);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true });
+    }
+  },
+);
 
 NodeTest.test("admits stable official releases and keeps personal revisions ordered", () => {
   NodeAssert.equal(releaseVersion("v0.1.13", 2, 1), "0.1.13-roman.2.1");

@@ -22,6 +22,20 @@ const run = (command, args, cwd = process.cwd()) =>
 const git = (...args) => run("git", args);
 const config = JSON.parse(NodeFS.readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 
+export function mergeUpstream(sha, runGit = git) {
+  try {
+    runGit("merge", "--no-ff", "--no-commit", sha);
+  } catch (error) {
+    const conflicts = runGit("diff", "--name-only", "--diff-filter=U");
+    if (!conflicts || conflicts.split("\n").some((file) => !file.startsWith(".github/workflows/")))
+      throw error;
+  }
+  // Release workflows belong to this fork. Do not import upstream's deployment jobs or
+  // require an enduring credential with permission to rewrite workflows. Source conflicts
+  // above still fail; only this explicitly owned automation directory is retained.
+  runGit("restore", "--source=HEAD", "--staged", "--worktree", "--", ".github/workflows");
+}
+
 export function sha256(bytes) {
   return NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 }
@@ -93,17 +107,8 @@ function prepare() {
   }
   const branch = `personal-builds/${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
   git("switch", "-c", branch);
-  // Git must merge both histories; never choose ours/theirs or discard a conflicting local fix.
-  git(
-    "-c",
-    "user.name=Personal release builder",
-    "-c",
-    "user.email=release@users.noreply.github.com",
-    "merge",
-    "--no-ff",
-    "--no-edit",
-    upstreamSha,
-  );
+  // Git merges both source histories; conflicting application fixes require repair.
+  mergeUpstream(upstreamSha);
   NodeFS.writeFileSync(
     "downstream/upstream.json",
     `${JSON.stringify({ tag: latest.tag_name, sha: upstreamSha }, null, 2)}\n`,
