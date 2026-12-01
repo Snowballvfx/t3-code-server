@@ -61,6 +61,10 @@ export function validateAdvance(previous, next) {
     throw new Error("An admitted upstream tag moved");
 }
 
+export function releaseIsPublished(upstreamTag, publishedTag) {
+  return typeof publishedTag === "string" && publishedTag.startsWith(`${upstreamTag}-roman.`);
+}
+
 export function verifyArtifacts(directory, expectedSource) {
   const metadata = JSON.parse(
     NodeFS.readFileSync(NodePath.join(directory, "server-release.json"), "utf8"),
@@ -110,7 +114,11 @@ function prepare() {
   );
   const upstreamSha = git("rev-parse", "FETCH_HEAD^{commit}");
   validateAdvance(previous, { tag: latest.tag_name, sha: upstreamSha });
-  if (previous?.tag === latest.tag_name && process.env.FORCE_BUILD !== "true") {
+  if (
+    previous?.tag === latest.tag_name &&
+    releaseIsPublished(latest.tag_name, published?.tag_name) &&
+    process.env.FORCE_BUILD !== "true"
+  ) {
     NodeFS.appendFileSync(process.env.GITHUB_OUTPUT, "build=false\n");
     return;
   }

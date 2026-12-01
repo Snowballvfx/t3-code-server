@@ -10,7 +10,14 @@ import {
   verifyArtifacts,
   validateAdvance,
   mergeUpstream,
+  releaseIsPublished,
 } from "./release.mjs";
+
+NodeTest.test("a main-branch promotion without publication cannot suppress the next retry", () => {
+  NodeAssert.equal(releaseIsPublished("v0.1.14", undefined), false);
+  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.13-roman.6.1"), false);
+  NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.14-roman.7.1"), true);
+});
 
 NodeTest.test(
   "a real upstream merge preserves application fixes and the fork's release workflow",
