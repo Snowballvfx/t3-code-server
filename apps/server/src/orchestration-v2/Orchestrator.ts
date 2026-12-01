@@ -950,7 +950,7 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
+  // Keep the current hold across in-flight reads; the mutation boundary applies environment policy.
   const watch = withUntil(command.watch, existing?.until ?? "checks");
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
@@ -4645,6 +4645,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    const allowWatchUntilMerge =
+      (command.type === "thread.pull-request.watch" && command.watching) ||
+      (command.type === "thread.pull-request-watch.sync" && command.watch !== null)
+        ? (yield* serverSettings.getSettings.pipe(Effect.orDie)).allowPullRequestWatchUntilMerge
+        : true;
     const thread = yield* projectionStore.getThread(command.threadId).pipe(
       Effect.mapError(
         (cause) =>
@@ -5654,7 +5659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : linked;
           const existing = links.find(visible);
           if (existing === undefined) return thread;
-          const watch =
+          const nextWatch =
             command.type === "thread.pull-request-watch.sync"
               ? existing.watch?.startedAt === command.startedAt
                 ? syncedPullRequestWatch(existing.watch, command)
@@ -5707,6 +5712,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     },
                     command.until,
                   );
+          // This boundary also handles client commands and restored watches, not only MCP calls.
+          const watch =
+            nextWatch === undefined || allowWatchUntilMerge
+              ? nextWatch
+              : withUntil(nextWatch, "checks");
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined

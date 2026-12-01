@@ -7,6 +7,9 @@ desktop application's files.
 
 The app enforces CI-only watch completion by default. `allowPullRequestWatchUntilMerge` can be
 enabled in server preferences for an operator who wants the original merge-hold behavior.
+The command boundary covers tools and direct client commands. Each sweep also caps restored
+merge watches before reading GitHub, so a paused quota cannot preserve a stale CI hold.
+This preserves links, checks, approval state and watch identity without settling the thread.
 
 ## Release maintenance
 

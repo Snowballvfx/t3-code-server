@@ -376,7 +376,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -4673,6 +4673,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect("keeps how long a watch holds across reads until the agent changes it", () =>
     Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ allowPullRequestWatchUntilMerge: true });
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const maintenance = yield* ProjectionReplay.ProjectionReplay;
       const threadId = ThreadId.make("runtime-pull-request-watch-until-merged");
@@ -4735,6 +4737,43 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* watch("pr-watch-until-off", "checks");
       assert.isUndefined((yield* watchOf)?.until);
       assert.equal((yield* watchOf)?.headSha, "abc123");
+
+      // A restored merge watch is capped before host reads, including a paused GitHub quota.
+      yield* watch("pr-watch-until-restored", "merged");
+      assert.equal((yield* watchOf)?.until, "merged");
+      yield* settings.updateSettings({ allowPullRequestWatchUntilMerge: false });
+      const reactor = yield* PullRequestWatchReactor.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(PullRequestService.PullRequestService)({
+              watchFingerprint: () =>
+                Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "watchFingerprint",
+                    detail: "paused",
+                    cause: new PullRequestProviderError({
+                      provider: SourceControlProviderKind.make("github"),
+                      operation: "watchFingerprint",
+                      reason: "rate-limited",
+                      detail: "paused",
+                    }),
+                  }),
+                ),
+            }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      assert.isUndefined((yield* watchOf)?.until);
+      assert.equal((yield* watchOf)?.checksPending, false);
+      assert.equal((yield* watchOf)?.headSha, "abc123");
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.isUndefined((yield* watchOf)?.until);
+      // Direct client commands cannot bypass the policy either.
+      yield* watch("pr-watch-until-client-bypass", "merged");
+      assert.isUndefined((yield* watchOf)?.until);
     }),
   );
 

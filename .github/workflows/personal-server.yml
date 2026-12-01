@@ -64,6 +64,7 @@ jobs:
           packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts
           packages/shared/src/cliRelease.test.ts
           apps/server/src/pullRequest/PullRequestWatchService.test.ts
+          apps/server/src/orchestration-v2/runtimeLayer.test.ts
           apps/server/src/mcp/toolkits/environment/handlers.test.ts
           apps/server/src/cloud/npmRelease.test.ts
           apps/server/src/cloud/selfUpdate.test.ts
@@ -124,6 +125,7 @@ jobs:
           path: release-cli/*
           if-no-files-found: error
           compression-level: 0
+          retention-days: 1
 
   publish:
     needs: [prepare, quality, windows]
