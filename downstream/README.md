@@ -34,7 +34,12 @@ that would remove the local behavior fix.
 ## First cutover
 
 First prove a packaged release against disposable state. Keep automatic synchronization disabled
-until that passes. Migrating the existing environment requires a coherent SQLite backup with its
+until that passes. `PERSONAL_PUBLISH=enabled` is also required to publish a release; before that,
+the workflow produces a tested Actions artifact only. The build applies its own Roman Code name,
+wordmark and icons in an isolated checkout without creating recurring branding merge conflicts.
+The bootstrap source includes upstream main at `3763606d` as well as stable `v0.1.13`; subsequent
+automatic syncs admit stable release tags only. Every artifact records the full resulting source SHA.
+Migrating the existing environment requires a coherent SQLite backup with its
 WAL, secrets and attachment references while its owner is stopped. Never copy a live database with
 ordinary file copy, run two servers against the same directory, or overwrite the existing profile.
 Keep the official desktop profile and the personal server profile separate, pair through the

@@ -29,6 +29,7 @@ jobs:
       ref: ${{ steps.candidate.outputs.ref }}
       branch: ${{ steps.candidate.outputs.branch }}
       version: ${{ steps.candidate.outputs.version }}
+      checkBase: ${{ steps.candidate.outputs.checkBase }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -54,10 +55,8 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter=t3... --filter=@t3tools/scripts...
       - name: Check fork release orchestration
-        run: node --test downstream/release.test.mjs
+        run: node --test downstream/release.test.mjs downstream/brand.test.mjs
       - name: Verify lifecycle, updater and compatibility behavior
         run: >-
           vp test run
@@ -72,7 +71,9 @@ jobs:
           apps/server/src/cloud/serviceProtocol.test.ts
           apps/server/src/cloud/pinnedRuntime.test.ts
       - name: Check changed source
-        run: vp run check:changed origin/main --concurrency 1
+        env:
+          CHECK_BASE: ${{ needs.prepare.outputs.checkBase }}
+        run: vp run check:changed "$CHECK_BASE" --concurrency 1
 
   windows:
     needs: [prepare, quality]
@@ -88,6 +89,8 @@ jobs:
           ref: ${{ needs.prepare.outputs.ref }}
           filter: blob:none
       - uses: ./.github/actions/setup-ci-deps
+      - name: Apply unofficial personal branding
+        run: node downstream/brand.mjs
       - name: Build server and matching client bundle
         run: vp run build:desktop:bundle
       - name: Build standalone server
@@ -116,6 +119,7 @@ jobs:
 
   publish:
     needs: [prepare, quality, windows]
+    if: vars.PERSONAL_PUBLISH == 'enabled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
