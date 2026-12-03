@@ -18,6 +18,7 @@ import {
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
+  resolveSidebarThreadGrouping,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   ServerSettings,
@@ -28,6 +29,22 @@ import {
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
+
+it("retains legacy project grouping until a new grouping preference is chosen", () => {
+  expect(resolveSidebarThreadGrouping(decodeClientSettings({ boringSidebarEnabled: true }))).toBe(
+    "project",
+  );
+  expect(resolveSidebarThreadGrouping(decodeClientSettings({}))).toBe("default");
+  expect(
+    resolveSidebarThreadGrouping(
+      decodeClientSettings({ boringSidebarEnabled: true, sidebarThreadGrouping: "default" }),
+    ),
+  ).toBe("default");
+  const persisted = encodeClientSettings(
+    decodeClientSettings({ sidebarThreadGrouping: "lineage" }),
+  );
+  expect(resolveSidebarThreadGrouping(decodeClientSettings(persisted))).toBe("lineage");
+});
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
 const decodeProviderInstanceEnvironment = Schema.decodeSync(ProviderInstanceEnvironment);

@@ -1,3 +1,4 @@
+import type { SidebarThreadGrouping } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -184,6 +185,8 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   /** Thread list card layout, stored like the web client's `sidebarRowLayout`. */
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly sidebarThreadGrouping?: SidebarThreadGrouping;
+  readonly lineageCollapsedKeys?: readonly string[];
   readonly workingShelfEnabled?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
@@ -283,6 +286,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+    sidebarThreadGrouping?: SidebarThreadGrouping;
+    lineageCollapsedKeys?: string[];
     workingShelfEnabled?: boolean;
     workflowQuestionKind?: string;
     useLastProjectForNewThreads?: boolean;
@@ -449,6 +454,16 @@ function sanitizePreferences(parsed: Preferences): Preferences {
       ),
     );
   }
+  if (
+    parsed.sidebarThreadGrouping === "default" ||
+    parsed.sidebarThreadGrouping === "project" ||
+    parsed.sidebarThreadGrouping === "lineage"
+  )
+    preferences.sidebarThreadGrouping = parsed.sidebarThreadGrouping;
+  if (Array.isArray(parsed.lineageCollapsedKeys))
+    preferences.lineageCollapsedKeys = parsed.lineageCollapsedKeys.filter(
+      (key): key is string => typeof key === "string",
+    );
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
   }

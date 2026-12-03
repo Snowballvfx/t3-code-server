@@ -309,6 +309,7 @@ export const make = Effect.gen(function* () {
       peerLinkPairingCodes: true,
       mcpHostedApproval: true,
       shellThreadFamilies: true,
+      shellLineageChildren: true,
       shellOlderSettled: true,
       htmlPreviewTheme: true,
       agentFeedback: true,

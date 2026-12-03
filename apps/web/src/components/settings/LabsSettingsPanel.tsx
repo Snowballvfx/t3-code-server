@@ -1,3 +1,4 @@
+import { resolveSidebarThreadGrouping, type SidebarThreadGrouping } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -63,17 +64,31 @@ function BoringSidebarRow() {
       {...searchableSetting("boring-sidebar")}
       devicePreference
       description={gt(
-        "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
+        "Group active threads by project or by the thread that dispatched them. Pinned stays above; Snoozed and Settled stay below.",
       )}
       control={
-        <Switch
-          checked={settings.boringSidebarEnabled}
-          onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
-          aria-label={gt("Boring sidebar (group by project)")}
-        />
+        <Select
+          value={resolveSidebarThreadGrouping(settings)}
+          onValueChange={(value: SidebarThreadGrouping | null) => {
+            if (value !== null)
+              updateSettings({
+                sidebarThreadGrouping: value,
+                boringSidebarEnabled: value !== "default",
+              });
+          }}
+        >
+          <SelectTrigger aria-label={gt("Sidebar grouping")}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectItem value="default">{gt("Default")}</SelectItem>
+            <SelectItem value="project">{gt("Group by project")}</SelectItem>
+            <SelectItem value="lineage">{gt("Group by lineage")}</SelectItem>
+          </SelectPopup>
+        </Select>
       }
     >
-      {settings.boringSidebarEnabled ? (
+      {resolveSidebarThreadGrouping(settings) !== "default" ? (
         <div className="mt-2 mb-2 border-l-2 border-border/60 ps-3">
           <BoringSidebarMultilineRow />
         </div>

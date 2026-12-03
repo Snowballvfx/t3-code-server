@@ -155,6 +155,7 @@ const make = Effect.gen(function* () {
             branchPullRequest: null,
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
+            ...(input.dispatchedFrom === undefined ? {} : { dispatchedFrom: input.dispatchedFrom }),
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             forkedFrom: null,

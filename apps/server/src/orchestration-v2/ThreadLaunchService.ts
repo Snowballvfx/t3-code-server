@@ -130,6 +130,7 @@ export interface ThreadLaunchInput {
   /** The linked environment this launch is for, if one asked for it. */
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   /** The parent there, when that environment's agent delegated this as a task. */
+  readonly dispatchedFrom?: import("@t3tools/contracts").OrchestrationV2DispatchOrigin;
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
@@ -1608,6 +1609,9 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),
                 ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+                ...(input.dispatchedFrom === undefined
+                  ? {}
+                  : { dispatchedFrom: input.dispatchedFrom }),
                 ...(input.delegatedFrom === undefined
                   ? {}
                   : { delegatedFrom: input.delegatedFrom }),

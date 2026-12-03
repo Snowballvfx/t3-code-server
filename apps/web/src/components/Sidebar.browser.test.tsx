@@ -296,6 +296,66 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+it("groups dispatched descendants under openable parents and reveals a selected path", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarThreadGrouping: "lineage" });
+  const demo = project("lineage-project");
+  const parent = { ...threadShell(demo.id, 0), title: "Lineage parent" };
+  const child = {
+    ...threadShell(demo.id, 1),
+    title: "Lineage child",
+    dispatchedFrom: scopeThreadRef(demo.environmentId, parent.id),
+  };
+  const grandchild = {
+    ...threadShell(demo.id, 2),
+    title: "Lineage grandchild",
+    dispatchedFrom: scopeThreadRef(demo.environmentId, child.id),
+  };
+  const ref = scopeThreadRef(demo.environmentId, parent.id);
+  vi.mocked(useProjects).mockReturnValue([demo]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([parent, child, grandchild]);
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(demo.environmentId);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue([demo.environmentId]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: ref });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: parent,
+    defaultProjectRef: scopeProjectRef(demo.environmentId, demo.id),
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: ref,
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const childKey = scopedThreadKey(scopeThreadRef(demo.environmentId, child.id));
+  const parentKey = scopedThreadKey(ref);
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse Lineage parent", exact: true }))
+    .toBeVisible();
+  expect(
+    screen.container
+      .querySelector(`[data-sidebar-row="${childKey}"]`)
+      ?.getAttribute("data-sidebar-parent"),
+  ).toBe(parentKey);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Collapse Lineage parent", exact: true }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Expand Lineage parent", exact: true }))
+    .toBeVisible();
+  expect(screen.container.querySelector(`[data-sidebar-row="${childKey}"]`)).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Expand Lineage parent", exact: true }));
+  await expect
+    .element(screen.getByRole("button", { name: "Collapse Lineage child", exact: true }))
+    .toBeVisible();
+});
+
 describe("sidebar project labels for older records", () => {
   it.each(["repository", "repository_path", "separate"] as const)(
     "keeps names on pinned and unpinned threads when grouping by %s",

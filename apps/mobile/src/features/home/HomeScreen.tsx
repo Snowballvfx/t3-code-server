@@ -1,3 +1,18 @@
+import { environmentThreadShells } from "../../state/threads";
+import { HomeLineageChildren } from "./HomeLineageChildren";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  sidebarLineageAttention,
+  activeSidebarLineageThreads,
+  buildSidebarLineage,
+  flattenSidebarLineage,
+  type SidebarLineageRow,
+} from "@t3tools/client-runtime/state/thread-relationships";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { AppText } from "../../components/ui/AppText";
 import { useGT, useMessages } from "gt-react-native";
 
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -111,6 +126,18 @@ import {
 import { ThreadListFilters } from "./ThreadListFilters";
 import { deriveHomeEmptyState } from "./home-empty-state";
 
+const EMPTY_LINEAGE_SHELLS = Atom.make<readonly EnvironmentThreadShell[]>([]);
+
+type HomeGroupedItem =
+  | ThreadListV2ListItem
+  | {
+      readonly type: "home-group";
+      readonly key: string;
+      readonly row: SidebarLineageRow<EnvironmentThreadShell>;
+      readonly primary: Extract<ThreadListV2ListItem, { type: "v2-thread" }> | undefined;
+      readonly collapsed: boolean;
+    };
+
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
@@ -216,8 +243,18 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const columnMetrics = useNativeColumnLayoutMetrics();
   const activeNewTask = useActiveNewTask();
-  const sidebarRowThreadKey = useSidebarRowThreadKey(primaryColumn?.selectedThreadKey ?? null);
-  const selectedThreadKey = activeNewTask ? null : sidebarRowThreadKey;
+  const groupingPreferences = useAtomValue(mobilePreferencesAtom);
+  const grouping = AsyncResult.isSuccess(groupingPreferences)
+    ? (groupingPreferences.value.sidebarThreadGrouping ?? "default")
+    : "default";
+  const sidebarRowThreadKey = useSidebarRowThreadKey(
+    grouping === "lineage" ? null : (primaryColumn?.selectedThreadKey ?? null),
+  );
+  const selectedThreadKey = activeNewTask
+    ? null
+    : grouping === "lineage"
+      ? (primaryColumn?.selectedThreadKey ?? null)
+      : sidebarRowThreadKey;
   const fullSwipeWidth = primaryColumn && columnMetrics ? columnMetrics.width - 20 : undefined;
   const queuedThreadKeys = useQueuedThreadKeys();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -293,11 +330,15 @@ export function HomeScreen(props: HomeScreenProps) {
     });
   });
   const swipeRowActivation = createSwipeRowActivation();
-  const activateVisibleRows = (rows: ReadonlyArray<ThreadListV2ListItem>) => {
+  const activateVisibleRows = (rows: ReadonlyArray<HomeGroupedItem>) => {
     const state = listRef.current?.getState();
     if (state === undefined || !(state.end >= 0)) return;
     swipeRowActivation.activate(
-      rows.slice(Math.max(0, state.start - 2), state.end + 3).map((row) => row.key),
+      rows
+        .slice(Math.max(0, state.start - 2), state.end + 3)
+        .flatMap((row) =>
+          row.type === "home-group" ? (row.primary ? [row.primary.key] : []) : [row.key],
+        ),
     );
   };
   // Status-bar, accessibility and programmatic scrolls bypass the gate; activate visible rows after settling.
@@ -405,6 +446,10 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
+  const saveGroupingPreferences = useAtomCommand(saveMobilePreferences);
+  const lineageShells = useAtomValue(
+    grouping === "lineage" ? environmentThreadShells.quietThreadShellsAtom : EMPTY_LINEAGE_SHELLS,
+  );
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
@@ -430,7 +475,8 @@ export function HomeScreen(props: HomeScreenProps) {
     contentOnlyThreadKeys,
     olderSettledShelf,
   } = useThreadListV2({
-    threads: props.threads,
+    threads: grouping === "lineage" && props.searchQuery.trim() ? lineageShells : props.threads,
+    includeChildThreads: grouping === "lineage",
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -451,7 +497,139 @@ export function HomeScreen(props: HomeScreenProps) {
     settledShelfExpanded,
     selectedThreadKey,
   });
-  // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
+  const collapsedKeys = AsyncResult.isSuccess(groupingPreferences)
+    ? (groupingPreferences.value.lineageCollapsedKeys ?? [])
+    : [];
+  const [shownGroupKeys, setShownGroupKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const groupedItems: HomeGroupedItem[] = (() => {
+    if (grouping === "default" || props.searchQuery.trim()) return [...threadListV2Items];
+    const active = threadListV2Items.filter(
+      (item): item is Extract<ThreadListV2ListItem, { type: "v2-thread" }> =>
+        item.type === "v2-thread" &&
+        item.item.variant === "card" &&
+        !item.item.pinned &&
+        !item.item.snoozed,
+    );
+    if (active.length === 0 && grouping !== "lineage") return [...threadListV2Items];
+    const byKey = new Map(
+      active.map((item) => [
+        scopedThreadKey(item.item.thread.environmentId, item.item.thread.id),
+        item,
+      ]),
+    );
+    const eligibleShells = lineageShells.filter(
+      (thread) =>
+        (props.selectedEnvironmentId === null ||
+          thread.environmentId === props.selectedEnvironmentId) &&
+        (v2ScopedProjectGroup === null ||
+          v2ScopedProjectGroup.projectRefs.some(
+            (ref) =>
+              ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+          )),
+    );
+    const members = activeSidebarLineageThreads(
+      active.map((item) => item.item.thread),
+      eligibleShells,
+      (thread) =>
+        isThreadWorking(thread) ||
+        thread.hasPendingApprovals ||
+        thread.hasPendingUserInput ||
+        scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey,
+    );
+    for (const thread of members) {
+      const key = scopedThreadKey(thread.environmentId, thread.id);
+      if (!byKey.has(key))
+        byKey.set(key, {
+          type: "v2-thread",
+          key: "v2-thread:" + key,
+          item: {
+            thread,
+            variant: "card",
+            snoozed: false,
+            pinned: false,
+            wokeAt: null,
+            isLast: false,
+          },
+          snoozeWakeLabelText: undefined,
+          snoozePresetMinute: undefined,
+          showTrailingDivider: false,
+          hasQueuedMessages: queuedThreadKeys.has(key),
+          timeLabel: "",
+          canMoveUp: false,
+          canMoveDown: false,
+        });
+    }
+    const forest =
+      grouping === "lineage"
+        ? buildSidebarLineage(members, lineageShells, sidebarLineageAttention)
+        : [];
+    if (grouping === "project") {
+      for (const scope of projectScopes) {
+        const members = active.filter((item) =>
+          scope.projectRefs.some(
+            (ref) =>
+              ref.environmentId === item.item.thread.environmentId &&
+              ref.projectId === item.item.thread.projectId,
+          ),
+        );
+        if (!members.length) continue;
+        const children = buildSidebarLineage(
+          members.map((item) => ({
+            ...item.item.thread,
+            lineage: { ...item.item.thread.lineage, parentThreadId: null },
+            dispatchedFrom: undefined,
+            delegatedFrom: null,
+          })),
+          [],
+        );
+        forest.push({
+          key: "project:" + scope.key,
+          ref: {
+            environmentId: scope.representative.environmentId,
+            threadId: members[0]!.item.thread.id,
+          },
+          thread: { ...members[0]!.item.thread, title: scope.title },
+          contextOnly: true,
+          children,
+          descendantCount: members.length,
+          attention: 0,
+        });
+      }
+    }
+    const rows = flattenSidebarLineage(forest, {
+      collapsed: new Set(collapsedKeys),
+      showAll: shownGroupKeys,
+      selectedKey: selectedThreadKey,
+    });
+    const grouped: HomeGroupedItem[] = rows.map((row) => ({
+      type: "home-group",
+      key: "home-group:" + row.node.key,
+      row,
+      primary: row.node.contextOnly ? undefined : byKey.get(row.node.key),
+      collapsed: collapsedKeys.includes(row.node.key),
+    }));
+    const activeKeys = new Set(active.map((item) => item.key));
+    const result: HomeGroupedItem[] = [];
+    let inserted = active.length === 0;
+    if (inserted) result.push(...grouped);
+    for (const item of threadListV2Items) {
+      if (activeKeys.has(item.key)) {
+        if (!inserted) result.push(...grouped);
+        inserted = true;
+      } else result.push(item);
+    }
+    return result;
+  })();
+  const toggleGroup = (key: string) => {
+    void saveGroupingPreferences({
+      transform: (current) => ({
+        lineageCollapsedKeys: (current.lineageCollapsedKeys ?? []).includes(key)
+          ? (current.lineageCollapsedKeys?.filter((value) => value !== key) ?? [])
+          : [...(current.lineageCollapsedKeys ?? []), key],
+      }),
+    });
+  };
+  // Called as props.onSelectThread(...), the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
   const { onSelectThread } = props;
   // A row listed for a message match opens the thread at that message, by
@@ -466,11 +644,14 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     onSelectThread(thread);
   };
-  useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
+  const navigationItems = groupedItems.flatMap((item) =>
+    item.type === "home-group" ? (item.primary ? [item.primary] : []) : [item],
+  );
+  useThreadJumpShortcuts(navigationItems, selectThread, props.onSelectPendingTask);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
-    if (swipeEnabled) activateVisibleRows(threadListV2Items);
-  }, [activateVisibleRows, swipeEnabled, threadListV2Items]);
+    if (swipeEnabled) activateVisibleRows(groupedItems);
+  }, [activateVisibleRows, swipeEnabled, groupedItems]);
 
   const renderV2Item = ({ item }: { readonly item: ThreadListV2ListItem }) => {
     if (item.type === "v2-pending") {
@@ -603,7 +784,9 @@ export function HomeScreen(props: HomeScreenProps) {
         reorderSupported={
           item.item.pinned
             ? pinReorderEnvironmentIds.has(thread.environmentId)
-            : !workingShelfEnabled && activeReorderEnvironmentIds.has(thread.environmentId)
+            : grouping === "default" &&
+              !workingShelfEnabled &&
+              activeReorderEnvironmentIds.has(thread.environmentId)
         }
         canMoveUp={item.canMoveUp}
         canMoveDown={item.canMoveDown}
@@ -621,7 +804,91 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
   };
-  const v2KeyExtractor = (item: ThreadListV2ListItem) => item.key;
+  const renderGroupedItem = ({ item }: { readonly item: HomeGroupedItem }) => {
+    if (item.type !== "home-group") return renderV2Item({ item });
+    const { row } = item;
+    const label = row.node.thread?.title ?? gt("Parent unavailable");
+    return (
+      <View style={{ paddingStart: Math.min(row.depth, 4) * 12 }}>
+        <View className="flex-row items-center">
+          {row.node.children.length > 0 ||
+          (grouping === "lineage" && row.node.thread?.mayHaveLineageChildren) ? (
+            <RowPressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                item.collapsed
+                  ? gt("Expand {name}", { name: label })
+                  : gt("Collapse {name}", { name: label })
+              }
+              accessibilityState={{ expanded: !item.collapsed }}
+              onPress={() => toggleGroup(row.node.key)}
+              className="size-11 items-center justify-center"
+            >
+              <AppText>{item.collapsed ? "▸" : "▾"}</AppText>
+            </RowPressable>
+          ) : null}
+          <View className="flex-1">
+            {item.primary ? (
+              renderV2Item({ item: item.primary })
+            ) : (
+              <RowPressable
+                accessibilityRole="button"
+                onPress={() => {
+                  if (grouping === "lineage" && row.node.thread)
+                    props.onSelectThread(row.node.thread);
+                  else toggleGroup(row.node.key);
+                }}
+                className="min-h-11 justify-center px-3"
+              >
+                <AppText numberOfLines={1}>{label}</AppText>
+                {grouping === "lineage" ? (
+                  <AppText className="text-xs text-foreground-muted">{gt("Ancestor")}</AppText>
+                ) : null}
+              </RowPressable>
+            )}
+          </View>
+          {item.collapsed && row.node.descendantCount > 0 ? (
+            <AppText className="px-2 text-xs text-foreground-muted">
+              {row.node.descendantCount}
+              {row.node.thread?.mayHaveLineageChildren ? "+" : ""}
+            </AppText>
+          ) : null}
+          {item.collapsed && row.node.attention >= 3 ? (
+            <AppText className="px-2 text-xs text-foreground-muted">
+              {row.node.attention === 4 ? gt("Needs you") : gt("Failed")}
+            </AppText>
+          ) : null}
+        </View>
+        {grouping === "lineage" && row.node.thread?.mayHaveLineageChildren && !item.collapsed ? (
+          <HomeLineageChildren threadRef={row.node.ref} canLoadMore={row.hiddenCount === 0} />
+        ) : null}
+        {!item.collapsed &&
+        (row.hiddenCount > 0 ||
+          (shownGroupKeys.has(row.node.key) && row.node.children.length > 6)) ? (
+          <RowPressable
+            accessibilityRole="button"
+            onPress={() =>
+              setShownGroupKeys((current) => {
+                const next = new Set(current);
+                if (!next.delete(row.node.key)) next.add(row.node.key);
+                return next;
+              })
+            }
+            className="min-h-11 justify-center px-3"
+          >
+            <AppText>
+              {row.hiddenCount === 0
+                ? gt("Show less")
+                : gt("{count, plural, one {Show {count} more} other {Show {count} more}}", {
+                    count: row.hiddenCount,
+                  })}
+            </AppText>
+          </RowPressable>
+        ) : null}
+      </View>
+    );
+  };
+  const v2KeyExtractor = (item: HomeGroupedItem) => item.key;
 
   // extraData changes invalidate every visible row; put the minute clock on items to limit updates.
   const v2ExtraData = {
@@ -640,11 +907,12 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   const hasAnyThreads =
+    groupedItems.some((item) => item.type === "home-group") ||
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
   // A hidden list gets no layout, so it never reports its rows as laid out.
-  const hasRowsToLayOut = props.visible && hasAnyThreads && threadListV2Items.length > 0;
+  const hasRowsToLayOut = props.visible && hasAnyThreads && groupedItems.length > 0;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the native launch splash, which is outside React, until the rows are gone or this list unmounts; a layout effect runs before the splash hides in this commit
   useLayoutEffect(() => {
     return hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined;
@@ -774,7 +1042,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  if (Platform.OS === "android" && groupedItems.length === 0) {
     return (
       <ScreenContent surface="screen">
         <View
@@ -804,11 +1072,15 @@ export function HomeScreen(props: HomeScreenProps) {
                 onTouchEnd={(event) => trackListTouches(event, false)}
                 onTouchCancel={(event) => trackListTouches(event, false)}
                 renderScrollComponent={Platform.OS === "ios" ? renderHomeScrollView : undefined}
-                data={threadListV2Items}
-                renderItem={renderV2Item}
+                data={groupedItems}
+                renderItem={renderGroupedItem}
                 keyExtractor={v2KeyExtractor}
                 getItemType={(item) => item.type}
-                itemsAreEqual={threadListV2ListItemsAreEqual}
+                itemsAreEqual={(previous, item) =>
+                  previous.type === "home-group" || item.type === "home-group"
+                    ? previous === item
+                    : threadListV2ListItemsAreEqual(previous, item)
+                }
                 estimatedItemSize={ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT}
                 drawDistance={THREAD_LIST_V2_DRAW_DISTANCE}
                 recycleItems

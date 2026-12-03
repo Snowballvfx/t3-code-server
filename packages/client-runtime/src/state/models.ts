@@ -196,6 +196,8 @@ export interface EnvironmentThreadShell {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
+  readonly dispatchedFrom?: OrchestrationV2ThreadShell["dispatchedFrom"];
+  readonly mayHaveLineageChildren?: boolean | undefined;
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
   readonly linkOrigin: OrchestrationV2ThreadShell["linkOrigin"] | null;
   /** The thread in a linked environment that delegated this one, if one did. */
@@ -363,6 +365,8 @@ export function presentThreadShell(
         : null,
     issues: thread.issues ?? [],
     lineage: thread.lineage,
+    mayHaveLineageChildren: thread.mayHaveLineageChildren,
+    ...(thread.dispatchedFrom === undefined ? {} : { dispatchedFrom: thread.dispatchedFrom }),
     forkedFrom: thread.forkedFrom,
     linkOrigin: thread.linkOrigin ?? null,
     delegatedFrom: thread.delegatedFrom ?? null,

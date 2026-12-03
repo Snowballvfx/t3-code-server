@@ -96,6 +96,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     execute: Effect.fn("ThreadFamilies.read")(function* (input: {
       readonly threadId: ThreadId;
       readonly generation: number;
+      readonly childrenCursor?: string;
     }) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* SubscriptionRef.get(supervisor.session);
@@ -108,9 +109,21 @@ export function createThreadFamilyAtoms<R, ER, E>(
       // A config failure fails the read: an empty family would read as "the thread is gone".
       const config = yield* session.value.initialConfig;
       // Servers without families send every child in the shell, so absent means gone.
-      if (config.shellThreadFamilies !== true) return EMPTY_FAMILY;
+      if (
+        config.shellThreadFamilies !== true ||
+        (input.childrenCursor !== undefined && config.shellLineageChildren !== true)
+      )
+        return EMPTY_FAMILY;
       return yield* request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
         threadId: input.threadId,
+        ...(input.childrenCursor === undefined
+          ? {}
+          : {
+              children: {
+                environmentId: supervisor.target.environmentId,
+                cursor: input.childrenCursor,
+              },
+            }),
       });
     }),
   });
@@ -198,6 +211,50 @@ export function createThreadFamilyAtoms<R, ER, E>(
     return release;
   };
 
+  const childrenQuery = (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    cursor: string,
+    generation: number,
+  ) => familyQueryAtom({ environmentId, input: { threadId, generation, childrenCursor: cursor } });
+  const childrenAtoms = Atom.family((key: string) => {
+    const [environmentId, threadId, cursor] = JSON.parse(key) as [EnvironmentId, ThreadId, string];
+    return Atom.make((get) => {
+      const generation = get(generationAtom(environmentId));
+      return generation === 0
+        ? AWAITING_AUTHORITATIVE_SHELL
+        : get(childrenQuery(environmentId, threadId, cursor, generation));
+    });
+  });
+  const childrenKey = (environmentId: EnvironmentId, threadId: ThreadId, cursor: string) =>
+    JSON.stringify([environmentId, threadId, cursor]);
+  const childPageRows = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const data = selectEnvironmentQueryData(get(childrenAtoms(key)));
+      return data === null ? EMPTY_READS : [data];
+    }),
+  );
+  const childrenAtom = (environmentId: EnvironmentId, threadId: ThreadId, cursor = "") =>
+    childrenAtoms(childrenKey(environmentId, threadId, cursor));
+  const mountChildren = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    cursor = "",
+  ) => {
+    const key = childrenKey(environmentId, threadId, cursor);
+    return mountRows(registry, environmentId, "children:" + key, childPageRows(key));
+  };
+  const refreshChildren = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    cursor = "",
+  ) => {
+    const generation = registry.get(generationAtom(environmentId));
+    if (generation !== 0)
+      registry.refresh(childrenQuery(environmentId, threadId, cursor, generation));
+  };
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
@@ -253,6 +310,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
     mount,
+    childrenAtom,
+    mountChildren,
+    refreshChildren,
     mountRows,
     refresh,
   };
