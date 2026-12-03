@@ -504,6 +504,11 @@ export interface ProjectionTimelinePage {
 }
 
 export interface ShellSnapshotOptions {
+  readonly lineageChildrenOf?: {
+    readonly environmentId: import("@t3tools/contracts").EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly cursor: string;
+  };
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
   readonly unsettledOnly?: boolean;
@@ -1290,6 +1295,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly may_have_lineage_children: number;
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
@@ -2014,6 +2020,9 @@ export function threadShellFromProjection(
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
     lineage: projection.thread.lineage,
+    ...(projection.thread.dispatchedFrom === undefined
+      ? {}
+      : { dispatchedFrom: projection.thread.dispatchedFrom }),
     forkedFrom: projection.thread.forkedFrom,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     ...(projection.thread.historyOrigin === undefined
@@ -2342,6 +2351,9 @@ function shellFromState(input: {
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
     lineage: input.state.thread.lineage,
+    ...(input.state.thread.dispatchedFrom === undefined
+      ? {}
+      : { dispatchedFrom: input.state.thread.dispatchedFrom }),
     forkedFrom: input.state.thread.forkedFrom,
     activeProviderThreadId: input.state.thread.activeProviderThreadId,
     ...(input.state.thread.historyOrigin === undefined
@@ -8780,6 +8792,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    const sidebarLineageChildFilter = sql`c.deleted_at IS NULL AND c.archived_at IS NULL AND json_valid(c.payload_json)
+      AND json_extract(c.payload_json, '$.lineage.sideChat') IS NOT 1
+      AND json_extract(c.payload_json, '$.lineage.workflowStep') IS NOT 1`;
+
+    // Separate probes and unary + preserve expression-index lookups: TEXT affinity on t.thread_id
+    // otherwise makes SQLite scan every child for every shell row.
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -8787,6 +8805,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         projectId,
         unsettledOnly = false,
         familyOf,
+        lineageChildrenOf,
         worktreePath,
         threadIds,
         listedOnly = false,
@@ -8800,6 +8819,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
+              (EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads c
+                WHERE ${sidebarLineageChildFilter}
+                  AND json_extract(c.payload_json, '$.lineage.parentThreadId') = +t.thread_id
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads c
+                WHERE ${sidebarLineageChildFilter}
+                  AND json_extract(c.payload_json, '$.dispatchedFrom.threadId') = +t.thread_id
+              ) OR EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads c
+                WHERE ${sidebarLineageChildFilter}
+                  AND json_extract(c.payload_json, '$.delegatedFrom.threadId') = +t.thread_id
+              )) AS may_have_lineage_children,
               t.payload_json,
               t.fork_run_ids_json,
               CASE
@@ -9023,7 +9055,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
-            ORDER BY t.updated_at ASC, t.thread_id ASC
+            ${
+              lineageChildrenOf === undefined
+                ? sql``
+                : sql` AND t.thread_id IN (
+              SELECT c.thread_id FROM orchestration_v2_projection_threads c
+              WHERE ${sidebarLineageChildFilter}
+                AND c.thread_id > ${lineageChildrenOf.cursor}
+                AND json_extract(c.payload_json, '$.lineage.parentThreadId') = ${lineageChildrenOf.threadId}
+              UNION
+              SELECT c.thread_id FROM orchestration_v2_projection_threads c
+              WHERE ${sidebarLineageChildFilter}
+                AND c.thread_id > ${lineageChildrenOf.cursor}
+                AND json_extract(c.payload_json, '$.dispatchedFrom.threadId') = ${lineageChildrenOf.threadId}
+                AND json_extract(c.payload_json, '$.dispatchedFrom.environmentId') = ${lineageChildrenOf.environmentId}
+              UNION
+              SELECT c.thread_id FROM orchestration_v2_projection_threads c
+              WHERE ${sidebarLineageChildFilter}
+                AND c.thread_id > ${lineageChildrenOf.cursor}
+                AND json_extract(c.payload_json, '$.delegatedFrom.threadId') = ${lineageChildrenOf.threadId}
+                AND json_extract(c.payload_json, '$.delegatedFrom.environmentId') = ${lineageChildrenOf.environmentId}
+              ORDER BY c.thread_id LIMIT 51
+            )`
+            }
+            ORDER BY ${lineageChildrenOf === undefined ? sql`t.updated_at ASC, t.thread_id ASC` : sql`t.thread_id ASC`}
           `;
 
     const selectShellRunRows = (threadIds?: ReadonlyArray<ThreadId>) =>
@@ -9875,17 +9930,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
       const statesByThreadId = new Map(states.map((state) => [state.thread.id, state]));
 
+      const mayHaveChildren = new Map(
+        threadRows.map((row) => [row.thread_id, row.may_have_lineage_children === 1]),
+      );
       const shells = states
         .filter((state) => targetThreadIds.has(state.thread.id))
-        .map((state) =>
-          shellFromState({
+        .map((state) => ({
+          ...shellFromState({
             state,
             visibleItemCount: visibleItemCountForShell({
               threadId: state.thread.id,
               statesByThreadId,
             }),
           }),
-        );
+          mayHaveLineageChildren: mayHaveChildren.get(state.thread.id) ?? false,
+        }));
 
       return {
         schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
@@ -9991,6 +10050,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
               lineage: state.thread.lineage,
+              ...(state.thread.dispatchedFrom === undefined
+                ? {}
+                : { dispatchedFrom: state.thread.dispatchedFrom }),
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),
@@ -10396,10 +10458,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (state === undefined) {
               return null;
             }
-            return shellFromState({
-              state,
-              visibleItemCount: visibleItemCountForShell({ threadId, statesByThreadId }),
-            });
+            return {
+              ...shellFromState({
+                state,
+                visibleItemCount: visibleItemCountForShell({ threadId, statesByThreadId }),
+              }),
+              mayHaveLineageChildren: rowsByThreadId.get(threadId)?.may_have_lineage_children === 1,
+            };
           }),
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));

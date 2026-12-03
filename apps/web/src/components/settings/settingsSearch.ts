@@ -523,9 +523,11 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
+    title: msg("Sidebar grouping"),
     to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
+    searchTerms: [
+      msg("boring sidebar group by project lineage parent children beta folders tree classic"),
+    ],
   },
   {
     id: "boring-sidebar-multiline",

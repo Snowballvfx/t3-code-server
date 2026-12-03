@@ -2008,6 +2008,7 @@ export const layerWsRpc = (
             : { managedPolicy: serverSettings.managedPolicy }),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
+          shellLineageChildren: true,
           threadLinkMetadata: true,
           shellOlderSettled: true,
           threadResumeCompletionMarker: true,
@@ -2067,7 +2068,16 @@ export const layerWsRpc = (
       // Rows the shell can omit, read with the same snapshot sequence the shell uses.
       const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
         function* (
-          options: { readonly familyOf: ThreadId } | { readonly worktreePath: string },
+          options:
+            | { readonly familyOf: ThreadId }
+            | { readonly worktreePath: string }
+            | {
+                readonly lineageChildrenOf: {
+                  readonly environmentId: import("@t3tools/contracts").EnvironmentId;
+                  readonly threadId: ThreadId;
+                  readonly cursor: string;
+                };
+              },
           message: string,
         ) {
           const { threads, snapshotSequence } = yield* loadShellSnapshotParts({
@@ -2225,7 +2235,21 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
           getOrchestrationV2ArchivedShellSnapshot,
         [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
-          readOmittableShellRows({ familyOf: input.threadId }, "Failed to load the thread family"),
+          input.children === undefined
+            ? readOmittableShellRows(
+                { familyOf: input.threadId },
+                "Failed to load the thread family",
+              )
+            : readOmittableShellRows(
+                { lineageChildrenOf: { ...input.children, threadId: input.threadId } },
+                "Failed to load child threads",
+              ).pipe(
+                Effect.map((result) => ({
+                  ...result,
+                  threads: result.threads.slice(0, 50),
+                  nextCursor: result.threads.length > 50 ? result.threads[49]!.id : null,
+                })),
+              ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata]: (input) =>
           threadManagement.getThreadLinkMetadata(input.threadIds).pipe(
             Effect.mapError(

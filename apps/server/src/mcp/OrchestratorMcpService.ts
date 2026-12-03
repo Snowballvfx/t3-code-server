@@ -3507,6 +3507,10 @@ const make = Effect.gen(function* () {
                   commandId,
                   threadId,
                   projectId: parent.thread.projectId,
+                  dispatchedFrom: {
+                    environmentId: scope.environmentId,
+                    threadId: parent.thread.id,
+                  },
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,

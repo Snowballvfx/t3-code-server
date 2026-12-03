@@ -499,6 +499,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               }),
           createdBy: "agent",
           creationSource: "mcp",
+          ...(caller !== undefined
+            ? { dispatchedFrom: { environmentId: scope.environmentId, threadId: caller.id } }
+            : scope.client?.linked === true && scope.client.senderThread !== undefined
+              ? {
+                  dispatchedFrom: {
+                    environmentId: scope.client.senderThread.environmentId,
+                    threadId: scope.client.senderThread.threadId,
+                  },
+                }
+              : {}),
           ...(linkOrigin === undefined ? {} : { linkOrigin }),
           // Kept only alongside linkOrigin: thread.create drops it otherwise.
           ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),

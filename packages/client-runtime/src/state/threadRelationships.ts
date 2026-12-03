@@ -7,6 +7,14 @@ import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
 
+export {
+  activeSidebarLineageThreads,
+  buildSidebarLineage,
+  flattenSidebarLineage,
+  sidebarLineageAttention,
+  type SidebarLineageRow,
+} from "./sidebarLineage.ts";
+
 export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer";
 
 export interface ThreadRelationshipNode {

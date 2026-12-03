@@ -12,7 +12,10 @@ export function useThreadListV2ShelfPreferences() {
     loaded && preferencesResult.value.threadListSnoozedShelfExpanded === true;
   const settledShelfExpanded =
     loaded && preferencesResult.value.threadListSettledShelfExpanded === true;
-  const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
+  const workingShelfEnabled =
+    loaded &&
+    preferencesResult.value.workingShelfEnabled !== false &&
+    (preferencesResult.value.sidebarThreadGrouping ?? "default") === "default";
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
 

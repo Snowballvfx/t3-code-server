@@ -40,6 +40,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2DispatchOrigin,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -692,6 +693,7 @@ export const OrchestratorMcpImportedMessage = Schema.Struct({
 export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessage.Type;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  dispatchedFrom: Schema.optional(OrchestrationV2DispatchOrigin),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
   source: Schema.Struct({
     environmentId: EnvironmentId,

@@ -413,6 +413,82 @@ const forkSideChat = (
     .pipe(Effect.as(targetThreadId));
 };
 
+it.effect("persists blank-launch ancestry and keeps the original parent on receipt replay", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const parent = yield* launches.launch(
+      launchInput({ command: "lineage-parent", thread: "lineage-parent" }),
+    );
+    const dispatchedFrom = {
+      environmentId: EnvironmentId.make("environment:lineage"),
+      threadId: parent.threadId,
+    };
+    const input = {
+      ...launchInput({ command: "lineage-child", thread: "lineage-child" }),
+      dispatchedFrom,
+    };
+    const child = yield* launches.launch(input);
+    yield* launches.launch({
+      ...input,
+      dispatchedFrom: { ...dispatchedFrom, threadId: ThreadId.make("different-parent") },
+    });
+    const projection = yield* threads.getThreadProjection(child.threadId);
+    assert.deepEqual(projection.thread.dispatchedFrom, dispatchedFrom);
+    assert.isNull(projection.thread.lineage.parentThreadId);
+    assert.equal(projection.thread.lineage.rootThreadId, child.threadId);
+    assert.lengthOf(projection.messages, 0);
+    const snapshot = yield* threads.getShellSnapshot();
+    assert.isTrue(
+      snapshot.threads.find((thread) => thread.id === parent.threadId)?.mayHaveLineageChildren,
+    );
+    assert.isTrue((yield* threads.getThreadShell(parent.threadId))?.mayHaveLineageChildren);
+    assert.deepEqual(
+      snapshot.threads.find((thread) => thread.id === child.threadId)?.dispatchedFrom,
+      dispatchedFrom,
+    );
+    const read = yield* threads.readShellSnapshot({
+      lineageChildrenOf: { ...dispatchedFrom, cursor: "" },
+    });
+    assert.deepEqual(
+      (yield* read).threads.map((thread) => thread.id),
+      [child.threadId],
+    );
+    const wrongEnvironment = yield* threads.readShellSnapshot({
+      lineageChildrenOf: {
+        ...dispatchedFrom,
+        environmentId: EnvironmentId.make("other-environment"),
+        cursor: "",
+      },
+    });
+    assert.lengthOf((yield* wrongEnvironment).threads, 0);
+    for (let index = 0; index < 52; index++) {
+      yield* launches.launch({
+        ...launchInput({
+          command: "page-child:" + index,
+          thread: "page-child:" + index.toString().padStart(3, "0"),
+        }),
+        dispatchedFrom,
+      });
+    }
+    const firstPageRead = yield* threads.readShellSnapshot({
+      lineageChildrenOf: { ...dispatchedFrom, cursor: "" },
+    });
+    const firstPage = (yield* firstPageRead).threads;
+    assert.lengthOf(firstPage, 51);
+    const nextPageRead = yield* threads.readShellSnapshot({
+      lineageChildrenOf: { ...dispatchedFrom, cursor: firstPage[49]!.id },
+    });
+    const nextPage = (yield* nextPageRead).threads;
+    assert.lengthOf(nextPage, 3);
+    assert.equal(
+      new Set([...firstPage.slice(0, 50), ...nextPage].map((thread) => thread.id)).size,
+      53,
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect.each(
   (["new", "existing"] as const).flatMap((target) =>
     (["user", "agent"] as const).map((createdBy) => ({ target, createdBy })),

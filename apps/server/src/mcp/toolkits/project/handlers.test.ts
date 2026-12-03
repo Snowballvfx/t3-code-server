@@ -447,6 +447,10 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    expect(launched[0]?.dispatchedFrom).toEqual({
+      environmentId: "environment",
+      threadId: "thread:bot",
+    });
   }),
 );
 

@@ -35,9 +35,15 @@ Enabled by default (**Settings → General → Working section**, per device). U
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
-### Group threads by project (beta)
+### Group sidebar threads (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Choose **Settings → Labs → Sidebar grouping** on web/desktop, or **Settings → General → Sidebar grouping** on mobile. **Group by project** puts active threads in project folders. **Group by lineage** nests threads beneath the thread that dispatched or forked them. Open a parent by its title; use its chevron to expand its children. The choice applies to this device.
+
+Pinned threads stay above; Snoozed and Settled stay below. An active child stays reachable when its parent is settled or outside the current project filter: an ancestor header supplies context without moving the parent. Grouped modes disable the Working section and manual reordering. On web/desktop, dragging a thread onto the composer still works.
+
+Large groups preview a few children. Use **Show more** and **Load more child threads** to see additional children; opening a thread reveals its path even when its group is collapsed. A count ending in **+** is a lower bound from the children currently loaded. Side chats and workflow steps keep their dedicated views.
+
+Existing Boring sidebar preferences become **Group by project**. Existing forks and subagents retain their relationships; ordinary launches made before creation ancestry was recorded may appear separately. Selecting **Default** restores the standard sidebar.
 
 ## Settle, snooze, and archive
 

@@ -224,6 +224,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * load the shell snapshot before the socket opens, and answers its `resumeFrom`.
    */
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
+  shellLineageChildren: Schema.optionalKey(Schema.Boolean),
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */

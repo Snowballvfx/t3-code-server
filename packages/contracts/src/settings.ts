@@ -88,6 +88,16 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+export const SidebarThreadGrouping = Schema.Literals(["default", "project", "lineage"]);
+export type SidebarThreadGrouping = typeof SidebarThreadGrouping.Type;
+
+export function resolveSidebarThreadGrouping(settings: {
+  readonly sidebarThreadGrouping?: SidebarThreadGrouping | null;
+  readonly boringSidebarEnabled?: boolean;
+}): SidebarThreadGrouping {
+  return settings.sidebarThreadGrouping ?? (settings.boringSidebarEnabled ? "project" : "default");
+}
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -552,6 +562,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  sidebarThreadGrouping: Schema.NullOr(SidebarThreadGrouping).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   boringSidebarMultilineRows: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2225,6 +2238,7 @@ export const ClientSettingsPatch = Schema.Struct({
   sideThreadOpenTarget: Schema.optionalKey(SideThreadOpenTarget),
   proactivePanelsEnabled: Schema.optionalKey(Schema.Boolean),
   showSkillsInSlashMenu: Schema.optionalKey(Schema.Boolean),
+  sidebarThreadGrouping: Schema.optionalKey(Schema.NullOr(SidebarThreadGrouping)),
   boringSidebarEnabled: Schema.optionalKey(Schema.Boolean),
   boringSidebarMultilineRows: Schema.optionalKey(Schema.Boolean),
   toolCallVisibility: Schema.optionalKey(ToolCallVisibility),

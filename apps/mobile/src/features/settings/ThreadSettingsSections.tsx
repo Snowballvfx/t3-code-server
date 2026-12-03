@@ -1,3 +1,4 @@
+import type { SidebarThreadGrouping } from "@t3tools/contracts";
 import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
@@ -219,8 +220,28 @@ export function WorkingSectionSettings() {
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
 
+  const grouping = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.sidebarThreadGrouping ?? "default")
+    : "default";
+  const choices: ReadonlyArray<{ value: SidebarThreadGrouping; label: string }> = [
+    { value: "default", label: gt("Default") },
+    { value: "project", label: gt("Group by project") },
+    { value: "lineage", label: gt("Group by lineage") },
+  ];
   return (
     <View className="gap-3">
+      <SettingsSection title={gt("Sidebar grouping")}>
+        {choices.map((choice) => (
+          <SettingsChoiceRow
+            key={choice.value}
+            label={choice.label}
+            selected={grouping === choice.value}
+            onPress={() => {
+              void savePreferences({ sidebarThreadGrouping: choice.value });
+            }}
+          />
+        ))}
+      </SettingsSection>
       <SettingsSection title={gt("Sidebar")}>
         <SettingsSwitchRow
           icon="bolt.circle"
