@@ -56,14 +56,14 @@ function SidebarLineageChildPage(props: {
           }
           className="px-3 py-2 text-xs text-sidebar-muted-foreground"
         >
-          {gt("Retry loading child threads")}
+          {gt`Retry loading child threads`}
         </button>
       </li>
     );
   if (result.isPending)
     return (
       <li className="list-none px-3 py-2 text-xs text-sidebar-muted-foreground" role="status">
-        {gt("Loading child threads…")}
+        {gt`Loading child threads…`}
       </li>
     );
   const next = result.data?.nextCursor;
@@ -74,7 +74,7 @@ function SidebarLineageChildPage(props: {
         onClick={() => props.onMore(next)}
         className="px-3 py-2 text-xs text-sidebar-muted-foreground"
       >
-        {gt("Load more child threads")}
+        {gt`Load more child threads`}
       </button>
     </li>
   );

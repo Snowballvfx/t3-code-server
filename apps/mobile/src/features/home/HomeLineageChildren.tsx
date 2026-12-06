@@ -57,13 +57,13 @@ function HomeLineageChildPage(props: {
         }
         className="min-h-11 justify-center px-3"
       >
-        <AppText>{gt("Retry loading child threads")}</AppText>
+        <AppText>{gt`Retry loading child threads`}</AppText>
       </RowPressable>
     );
   if (result.isPending)
     return (
       <AppText accessibilityRole="text" className="px-3 py-2">
-        {gt("Loading child threads…")}
+        {gt`Loading child threads…`}
       </AppText>
     );
   const next = result.data?.nextCursor;
@@ -73,7 +73,7 @@ function HomeLineageChildPage(props: {
       onPress={() => props.onMore(next)}
       className="min-h-11 justify-center px-3"
     >
-      <AppText>{gt("Load more child threads")}</AppText>
+      <AppText>{gt`Load more child threads`}</AppText>
     </RowPressable>
   );
 }

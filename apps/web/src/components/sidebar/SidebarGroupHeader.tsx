@@ -64,7 +64,7 @@ export function SidebarGroupHeader(props: {
             {props.label}
           </span>
           {props.contextOnly ? (
-            <span className="text-xs text-sidebar-muted-foreground">{gt("Ancestor")}</span>
+            <span className="text-xs text-sidebar-muted-foreground">{gt`Ancestor`}</span>
           ) : null}
           {props.indicator}
           {props.collapsed && props.count > 0 ? (
@@ -81,8 +81,8 @@ export function SidebarGroupHeader(props: {
           data-sidebar-action-for={props.rowId}
           aria-label={
             props.collapsed
-              ? gt("Expand {name}", { name: props.label })
-              : gt("Collapse {name}", { name: props.label })
+              ? gt`Expand ${{ name: props.label }}`
+              : gt`Collapse ${{ name: props.label }}`
           }
           aria-expanded={!props.collapsed}
           onClick={props.onToggle}
