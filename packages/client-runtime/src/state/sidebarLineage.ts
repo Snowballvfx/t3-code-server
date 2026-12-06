@@ -27,10 +27,16 @@ export function sidebarLineageAttention(thread: EnvironmentThreadShell): number 
 export interface SidebarLineageThread {
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
+  readonly archivedAt?: string | null;
+  readonly settledOverride?: OrchestrationV2ThreadShell["settledOverride"];
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
   readonly dispatchedFrom?: OrchestrationV2ThreadShell["dispatchedFrom"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"] | null;
   readonly handoff?: OrchestrationV2ThreadShell["handoff"] | null;
+}
+
+function isSettledOrArchivedLineageThread(thread: SidebarLineageThread | null): boolean {
+  return thread !== null && (thread.archivedAt != null || thread.settledOverride === "settled");
 }
 
 export function activeSidebarLineageThreads<
@@ -44,7 +50,12 @@ export function activeSidebarLineageThreads<
   );
   const children = new Map<string, T[]>();
   for (const thread of shells) {
-    if (thread.archivedAt !== null || thread.lineage.sideChat || thread.lineage.workflowStep)
+    if (
+      thread.archivedAt !== null ||
+      thread.settledOverride === "settled" ||
+      thread.lineage.sideChat ||
+      thread.lineage.workflowStep
+    )
       continue;
     if (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom == null)
       continue;
@@ -128,6 +139,30 @@ export function buildSidebarLineage<T extends SidebarLineageThread>(
       if (byKey.has(scopedThreadKey(target))) aliases.set(key, target);
     }
   }
+  const resolveParent = (current: T | null): ScopedThreadRef | null => {
+    if (current === null) return null;
+    let parent = sidebarLineageParent(current);
+    const seen = new Set<string>();
+    while (parent !== null) {
+      let parentKey = scopedThreadKey(parent);
+      const seenAliases = new Set<string>();
+      while (aliases.has(parentKey) && !seenAliases.has(parentKey)) {
+        seenAliases.add(parentKey);
+        parent = aliases.get(parentKey)!;
+        parentKey = scopedThreadKey(parent);
+      }
+      if (seen.has(parentKey)) return null;
+      seen.add(parentKey);
+      const parentThread = byKey.get(parentKey) ?? null;
+      // Never materialize settled or archived threads as ancestor headers in Active.
+      if (!primaryKeys.has(parentKey) && isSettledOrArchivedLineageThread(parentThread)) {
+        parent = parentThread === null ? null : sidebarLineageParent(parentThread);
+        continue;
+      }
+      return parent;
+    }
+    return null;
+  };
   const nodes = new Map<string, SidebarLineageNode<T>>();
   const parents = new Map<string, string>();
   for (const thread of primary) {
@@ -145,16 +180,7 @@ export function buildSidebarLineage<T extends SidebarLineageThread>(
         descendantCount: 0,
         attention: current === null ? 0 : attention(current),
       });
-      let parent = current === null ? null : sidebarLineageParent(current);
-      const seenAliases = new Set<string>();
-      while (
-        parent !== null &&
-        aliases.has(scopedThreadKey(parent)) &&
-        !seenAliases.has(scopedThreadKey(parent))
-      ) {
-        seenAliases.add(scopedThreadKey(parent));
-        parent = aliases.get(scopedThreadKey(parent))!;
-      }
+      const parent = resolveParent(current);
       if (parent !== null) parents.set(key, scopedThreadKey(parent));
       ref = parent;
     }

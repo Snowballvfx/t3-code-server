@@ -9061,6 +9061,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     const sidebarLineageChildFilter = sql`c.deleted_at IS NULL AND c.archived_at IS NULL AND json_valid(c.payload_json)
+      AND json_extract(c.payload_json, '$.settledOverride') IS NOT 'settled'
       AND json_extract(c.payload_json, '$.lineage.sideChat') IS NOT 1
       AND json_extract(c.payload_json, '$.lineage.workflowStep') IS NOT 1`;
 

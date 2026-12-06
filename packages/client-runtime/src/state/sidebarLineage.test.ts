@@ -95,6 +95,61 @@ describe("sidebar lineage", () => {
     expect(new Set(rows.map((row) => row.node.key)).size).toBe(3);
     expect(rows.find((row) => row.node.ref.threadId === "missing")?.node.thread).toBeNull();
   });
+  it("excludes settled subagents and never shows settled ancestors in Active", () => {
+    const owner = { ...thread("owner"), archivedAt: null, settledOverride: null };
+    const settledSubagent = {
+      ...thread("settled-subagent"),
+      archivedAt: null,
+      settledOverride: "settled" as const,
+      lineage: {
+        ...thread("settled-subagent").lineage,
+        parentThreadId: owner.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    const activeSubagent = {
+      ...settledSubagent,
+      id: ThreadId.make("active-subagent"),
+      settledOverride: null,
+    };
+    expect(
+      activeSidebarLineageThreads([owner], [owner, settledSubagent, activeSubagent], () => false).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["owner", "active-subagent"]);
+
+    const settledParent = {
+      ...thread("settled-parent"),
+      archivedAt: null,
+      settledOverride: "settled" as const,
+    };
+    const activeChild = {
+      ...thread("active-child", "settled-parent"),
+      archivedAt: null,
+      settledOverride: null,
+    };
+    const activeMiddleChild = {
+      ...thread("active-grandchild", "settled-middle"),
+      archivedAt: null,
+      settledOverride: null,
+    };
+    const settledMiddle = {
+      ...thread("settled-middle", "owner"),
+      archivedAt: null,
+      settledOverride: "settled" as const,
+    };
+    const rows = flatten(
+      buildSidebarLineage(
+        [owner, activeChild, activeMiddleChild],
+        [owner, settledParent, activeChild, settledMiddle, activeMiddleChild],
+      ),
+    );
+    expect(rows.map((row) => [row.node.ref.threadId, row.depth, row.node.contextOnly])).toEqual([
+      ["owner", 0, false],
+      ["active-grandchild", 1, false],
+      ["active-child", 0, false],
+    ]);
+  });
   it("cuts malformed cycles and handles deep chains without recursion", () => {
     const cycle = [thread("a", "b"), thread("b", "a")];
     expect(flatten(buildSidebarLineage(cycle, cycle))).toHaveLength(2);
