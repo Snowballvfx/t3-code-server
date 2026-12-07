@@ -31,6 +31,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -520,18 +521,21 @@ export const AntigravityDriver: ProviderDriver<
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
     ) {
-      const cwd = yield* fileSystem
-        .makeTempDirectoryScoped({ prefix: "t3-antigravity-setup-" })
-        .pipe(
-          Effect.mapError(
-            () =>
-              new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: "Could not create an Antigravity setup workspace.",
-              }),
-          ),
-        );
+      const cwd = yield* fileSystem.makeTempDirectory({ prefix: "t3-antigravity-setup-" }).pipe(
+        Effect.mapError(
+          () =>
+            new ProviderSetupError({
+              instanceId,
+              operation: "start",
+              detail: "Could not create an Antigravity setup workspace.",
+            }),
+        ),
+      );
+      yield* Effect.addFinalizer(() =>
+        fileSystem
+          .remove(cwd, { recursive: true, force: true })
+          .pipe(Effect.retry({ times: 3, schedule: Schedule.spaced("150 millis") }), Effect.ignore),
+      );
       let sessionId: string | undefined;
       yield* Effect.addFinalizer(() =>
         removeAntigravitySessionFiles({
