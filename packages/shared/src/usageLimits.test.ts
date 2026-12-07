@@ -19,6 +19,8 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  pickEarliestQuotaReset,
+  resolveModelFallbackChain,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
 
@@ -1069,5 +1071,91 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("resolveModelFallbackChain & pickEarliestQuotaReset", () => {
+  const modelA = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" };
+  const modelB = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5.4",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  const modelC = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    model: "gemini-3-pro",
+    options: [{ id: "effort", value: "medium" }],
+  };
+  const makeTestProvider = (overrides: Partial<ServerProvider>): ServerProvider => ({
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-09-03T11:55:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...overrides,
+  });
+
+  it("skips pre-flight exhausted Model B and selects Model C with effort preserved", () => {
+    const providerA = makeTestProvider({
+      instanceId: modelA.instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [{ ...window, usedPercent: 100, resetsAt: "2026-09-03T14:00:00.000Z" }],
+      },
+    });
+    const providerB = makeTestProvider({
+      instanceId: modelB.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [
+          { ...window, id: "primary", usedPercent: 100, resetsAt: "2026-09-03T12:30:00.000Z" },
+        ],
+      },
+    });
+    const providerC = makeTestProvider({
+      instanceId: modelC.instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+    });
+
+    const result = resolveModelFallbackChain({
+      primarySelection: modelA,
+      fallbackSelections: [modelB, modelC],
+      providers: [providerA, providerB, providerC],
+      now,
+    });
+    expect(result.selected).toEqual(modelC);
+    expect(result.selectedIndex).toBe(1);
+    expect(result.skipped).toEqual([
+      { modelSelection: modelB, reason: "preflight_quota", resetAt: "2026-09-03T12:30:00.000Z" },
+    ]);
+
+    const newThread = resolveNewThreadModelSelection({
+      defaultSelection: modelA,
+      fallbackSelections: [modelB, modelC],
+      providers: [providerA, providerB, providerC],
+      now,
+    });
+    expect(newThread.selection).toEqual(modelC);
+    expect(newThread.fallbackIndex).toBe(1);
+  });
+
+  it("picks the earliest future quota reset across exhausted entries", () => {
+    const earliest = pickEarliestQuotaReset(
+      [
+        { modelSelection: modelA, resetAt: "2026-09-03T14:00:00.000Z" },
+        { modelSelection: modelB, resetAt: "2026-09-03T12:25:00.000Z" },
+        { modelSelection: modelC, resetAt: null },
+      ],
+      now,
+    );
+    expect(earliest).toEqual({ modelSelection: modelB, resetAt: "2026-09-03T12:25:00.000Z" });
   });
 });

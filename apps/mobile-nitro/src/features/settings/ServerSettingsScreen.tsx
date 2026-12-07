@@ -718,6 +718,20 @@ export function ServerSettingsScreen() {
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(
+                  "autoFallbackLimitedThreads",
+                  m(msg("Auto-switch to fallback models")),
+                  m(
+                    msg(
+                      "Automatically step through your fallback model chain before snoozing when an active thread runs out of quota.",
+                    ),
+                  ),
+                )}
+                {toggle(
+                  "restorePrimaryModelOnReset",
+                  m(msg("Restore primary model on reset")),
+                  m(msg("Switch back to the original primary model when its quota resets.")),
+                )}
+                {toggle(
                   "autoResumeLimitedThreads",
                   m(msg("Resume after usage limits")),
                   m(

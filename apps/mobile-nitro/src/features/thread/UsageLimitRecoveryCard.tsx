@@ -45,14 +45,17 @@ export function UsageLimitRecoveryCard(props: {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
-  const resetAt = thread.runtime?.usageLimitResetAt ?? null;
+  const runId = thread.latestRun?.runId;
+  const recovery = thread.limitRecovery;
+  const resetAt =
+    recovery != null && recovery.runId === runId && recovery.fallback?.chainExhausted === true
+      ? recovery.resetAt
+      : (thread.runtime?.usageLimitResetAt ?? null);
   const canSchedule =
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
   const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
-  const runId = thread.latestRun?.runId;
-  const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const displayAt =
@@ -105,6 +108,7 @@ export function UsageLimitRecoveryCard(props: {
         limitRecovery: {
           runId,
           resetAt,
+          ...(recovery?.fallback !== undefined ? { fallback: recovery.fallback } : {}),
           ...(action === "resume" ? { autoResume: !scheduled } : { snooze: !snoozed }),
         },
       },

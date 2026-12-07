@@ -235,6 +235,8 @@ export interface EnvironmentThreadShell {
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
+  readonly limitFallback?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryFallback | null;
+  readonly fallbackPolicy?: import("@t3tools/contracts").OrchestrationV2ThreadFallbackPolicy;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
   readonly pinOrderKey: string | null;
@@ -407,6 +409,8 @@ export function presentThreadShell(
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
     limitRecovery: thread.limitRecovery ?? null,
+    limitFallback: thread.limitFallback ?? null,
+    ...(thread.fallbackPolicy === undefined ? {} : { fallbackPolicy: thread.fallbackPolicy }),
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,

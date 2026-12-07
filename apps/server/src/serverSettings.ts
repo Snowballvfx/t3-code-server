@@ -55,9 +55,11 @@ import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  dedupeFallbackModelSelections,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
+  resolveFallbackModelSelections,
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -627,7 +629,7 @@ function decodeSettingsFile(
     : Exit.isFailure(legacy)
       ? legacy.cause
       : undefined;
-  const settings: ServerSettings =
+  const decodedSettings: ServerSettings =
     Exit.isSuccess(decoded) && failure === undefined
       ? decoded.value
       : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
@@ -642,6 +644,26 @@ function decodeSettingsFile(
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
         };
+  const hydratedFallbacks = resolveFallbackModelSelections(decodedSettings);
+  const settings: ServerSettings =
+    hydratedFallbacks.length > 0 && decodedSettings.fallbackModelSelections.length === 0
+      ? {
+          ...decodedSettings,
+          fallbackModelSelections: hydratedFallbacks,
+          fallbackModelSelection: hydratedFallbacks[0] ?? null,
+        }
+      : decodedSettings.fallbackModelSelections.length > 0
+        ? (() => {
+            const normalized = dedupeFallbackModelSelections(
+              decodedSettings.fallbackModelSelections,
+            );
+            return {
+              ...decodedSettings,
+              fallbackModelSelections: normalized,
+              fallbackModelSelection: normalized[0] ?? null,
+            };
+          })()
+        : decodedSettings;
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
 
@@ -804,6 +826,7 @@ const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
   "reviewGuideModelSelection",
   "textGenerationModelSelection",
   "fallbackModelSelection",
+  "fallbackModelSelections",
   "pullRequestMergeMethod",
   // Empty by default, these hold one whole value, which a managed policy can default.
   ...Object.entries(DEFAULT_SERVER_SETTINGS).flatMap(([key, value]) =>

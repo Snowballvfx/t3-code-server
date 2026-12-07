@@ -108,6 +108,8 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      autoFallbackLimitedThreads?: boolean;
+      restorePrimaryModelOnReset?: boolean;
     },
   ) => props.write(patch);
 
@@ -134,6 +136,22 @@ export function AutoSettleSettingsRows(props: {
     <View className="gap-6">
       {!projectSelected ? (
         <SettingsSection title={gt`Usage limits`}>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt`Auto-switch to fallback models`}
+            subtitle={gt`Automatically step through your fallback model chain before snoozing when an active thread runs out of quota.`}
+            value={uniformMobileSetting(displayTargets, "autoFallbackLimitedThreads")}
+            disabled={disabledFor("autoFallbackLimitedThreads")}
+            onValueChange={(value) => writeToAll({ autoFallbackLimitedThreads: value })}
+          />
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt`Restore primary model on reset`}
+            subtitle={gt`Switch back to the original primary model when its quota resets.`}
+            value={uniformMobileSetting(displayTargets, "restorePrimaryModelOnReset")}
+            disabled={disabledFor("restorePrimaryModelOnReset")}
+            onValueChange={(value) => writeToAll({ restorePrimaryModelOnReset: value })}
+          />
           <SettingsSwitchRow
             icon="clock"
             label={gt`Resume after usage limits`}

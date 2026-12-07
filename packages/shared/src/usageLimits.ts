@@ -21,6 +21,12 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
+import { readCustomModelEntries } from "./model.ts";
+import {
+  dedupeFallbackModelSelections,
+  fallbackModelSelectionKey,
+  resolveFallbackModelSelections,
+} from "./serverSettings.ts";
 
 const MINUTE = 60_000;
 
@@ -76,42 +82,197 @@ export function exhaustedUsageWindow(
   }
 }
 
+export type FallbackCandidateSkipReason =
+  | "same_as_primary"
+  | "already_tried"
+  | "provider_unavailable"
+  | "project_disabled"
+  | "model_hidden"
+  | "preflight_quota";
+
+export interface SkippedFallbackCandidate {
+  readonly modelSelection: ModelSelection;
+  readonly reason: FallbackCandidateSkipReason;
+  readonly resetAt: string | null;
+}
+
+export interface ModelFallbackChainResolution {
+  readonly selected: ModelSelection | null;
+  readonly selectedIndex: number | null;
+  readonly skipped: ReadonlyArray<SkippedFallbackCandidate>;
+}
+
+function isModelHiddenForInstance(
+  settings: ServerSettings | undefined,
+  provider: ServerProvider,
+  model: string,
+): boolean {
+  if (!settings) return false;
+  const hidden =
+    settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(model);
+  if (!hidden) return false;
+  const config = settings.providerInstances[provider.instanceId]?.config as
+    | { customModels?: unknown }
+    | undefined;
+  return !readCustomModelEntries(config?.customModels).some((entry) => entry.slug === model);
+}
+
+/**
+ * Walk an ordered fallback chain and return the first eligible, non-exhausted candidate,
+ * recording why earlier candidates were skipped (including any known reset timestamps).
+ */
+export function resolveModelFallbackChain(input: {
+  readonly primarySelection: ModelSelection | null;
+  readonly fallbackSelections: ReadonlyArray<ModelSelection>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+  readonly excludedKeys?: ReadonlySet<string>;
+  /** Shared runtime cooldown map keyed by `fallbackModelSelectionKey` -> ISO resetAt (or null). */
+  readonly runtimeCooldowns?: ReadonlyMap<string, string | null>;
+}): ModelFallbackChainResolution {
+  const chain = dedupeFallbackModelSelections(input.fallbackSelections);
+  const primaryKey = input.primarySelection
+    ? fallbackModelSelectionKey(input.primarySelection)
+    : null;
+  const skipped: Array<SkippedFallbackCandidate> = [];
+
+  for (let index = 0; index < chain.length; index += 1) {
+    const candidate = chain[index]!;
+    const key = fallbackModelSelectionKey(candidate);
+    if (primaryKey !== null && key === primaryKey) {
+      skipped.push({ modelSelection: candidate, reason: "same_as_primary", resetAt: null });
+      continue;
+    }
+    if (input.excludedKeys?.has(key)) {
+      skipped.push({ modelSelection: candidate, reason: "already_tried", resetAt: null });
+      continue;
+    }
+    if (
+      input.settings &&
+      !resolveProjectProviderInstanceEnabled(
+        input.settings,
+        input.projectId ?? null,
+        candidate.instanceId,
+      )
+    ) {
+      skipped.push({ modelSelection: candidate, reason: "project_disabled", resetAt: null });
+      continue;
+    }
+    const provider = input.providers.find((entry) => entry.instanceId === candidate.instanceId);
+    if (
+      !provider ||
+      !provider.enabled ||
+      !provider.installed ||
+      provider.auth.status === "unauthenticated" ||
+      !isProviderAvailable(provider)
+    ) {
+      skipped.push({ modelSelection: candidate, reason: "provider_unavailable", resetAt: null });
+      continue;
+    }
+    if (
+      isModelHiddenForInstance(input.settings, provider, candidate.model) ||
+      provider.updateRequiredModels?.some((gated) => gated.slug === candidate.model)
+    ) {
+      skipped.push({ modelSelection: candidate, reason: "model_hidden", resetAt: null });
+      continue;
+    }
+    if (input.runtimeCooldowns?.has(key)) {
+      const cooldownResetAt = input.runtimeCooldowns.get(key) ?? null;
+      const cooldownMs = cooldownResetAt !== null ? Date.parse(cooldownResetAt) : NaN;
+      if (cooldownResetAt === null || !Number.isFinite(cooldownMs) || cooldownMs > input.now) {
+        skipped.push({
+          modelSelection: candidate,
+          reason: "preflight_quota",
+          resetAt: cooldownResetAt,
+        });
+        continue;
+      }
+    }
+    const exhaustedWindow = exhaustedUsageWindow(provider, input.now, candidate.model);
+    if (exhaustedWindow) {
+      skipped.push({
+        modelSelection: candidate,
+        reason: "preflight_quota",
+        resetAt: exhaustedWindow.resetsAt ?? null,
+      });
+      continue;
+    }
+    return { selected: candidate, selectedIndex: index, skipped };
+  }
+
+  return { selected: null, selectedIndex: null, skipped };
+}
+
+/**
+ * Given all exhausted models (primary first, then fallbacks in priority order),
+ * select the model with the earliest valid future quota reset timestamp.
+ */
+export function pickEarliestQuotaReset<
+  T extends { readonly modelSelection: ModelSelection; readonly resetAt: string | null },
+>(
+  entries: ReadonlyArray<T>,
+  nowMs: number,
+  minAfterMs?: number,
+): (T & { readonly resetAt: string }) | null {
+  let best: (T & { readonly resetAt: string }) | null = null;
+  let bestMs = Number.POSITIVE_INFINITY;
+  const floorMs = minAfterMs !== undefined ? Math.max(nowMs, minAfterMs) : nowMs;
+  for (const entry of entries) {
+    if (entry.resetAt === null) continue;
+    const ms = Date.parse(entry.resetAt);
+    if (!Number.isFinite(ms) || ms <= floorMs) continue;
+    if (ms < bestMs) {
+      bestMs = ms;
+      best = entry as T & { readonly resetAt: string };
+    }
+  }
+  return best;
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
-  readonly fallbackSelection: ModelSelection | null;
+  readonly fallbackSelection?: ModelSelection | null;
+  readonly fallbackSelections?: ReadonlyArray<ModelSelection>;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
+  const unchanged = { selection, fallback: null, fallbackIndex: null as number | null };
+  const chain =
+    input.fallbackSelections !== undefined
+      ? input.fallbackSelections
+      : input.settings !== undefined
+        ? resolveFallbackModelSelections(input.settings)
+        : input.fallbackSelection
+          ? [input.fallbackSelection]
+          : [];
+  if (input.explicitSelection || !selection || chain.length === 0) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  const fallback = input.providers.find(
-    (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
-  );
-  if (
-    !provider ||
-    !window ||
-    !fallback?.enabled ||
-    !fallback.installed ||
-    fallback.auth.status === "unauthenticated" ||
-    !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
-    (input.settings &&
-      !resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        fallback.instanceId,
-      ))
-  )
-    return unchanged;
+  if (!provider || !window) return unchanged;
+  const resolved = resolveModelFallbackChain({
+    primarySelection: selection,
+    fallbackSelections: chain,
+    providers: input.providers,
+    now: input.now,
+    ...(input.settings === undefined ? {} : { settings: input.settings }),
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+  });
+  if (!resolved.selected) return unchanged;
   return {
-    selection: input.fallbackSelection,
-    fallback: { provider, resetsAt: window.resetsAt ?? null },
+    selection: resolved.selected,
+    fallback: {
+      provider,
+      resetsAt: window.resetsAt ?? null,
+      hopIndex: (resolved.selectedIndex ?? 0) + 1,
+      skippedCount: resolved.skipped.length,
+    },
+    fallbackIndex: resolved.selectedIndex,
   };
 }
 

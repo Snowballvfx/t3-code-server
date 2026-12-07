@@ -573,6 +573,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
+    ...(settings.autoFallbackLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoFallbackLimitedThreads
+      ? [gt`Auto-switch to fallback models`]
+      : []),
+    ...(settings.restorePrimaryModelOnReset !== DEFAULT_UNIFIED_SETTINGS.restorePrimaryModelOnReset
+      ? [gt`Restore primary model on reset`]
+      : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
@@ -759,6 +765,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
+      autoFallbackLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoFallbackLimitedThreads,
+      restorePrimaryModelOnReset: DEFAULT_UNIFIED_SETTINGS.restorePrimaryModelOnReset,
+      fallbackModelSelections: DEFAULT_UNIFIED_SETTINGS.fallbackModelSelections,
+      fallbackModelSelection: DEFAULT_UNIFIED_SETTINGS.fallbackModelSelection,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
@@ -2046,6 +2056,38 @@ export function ThreadsSettingsPanel() {
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
         <SettingsRow
           serverScoped
+          {...setting("auto-fallback-limited-threads")}
+          description={gt`Automatically step through your fallback model chain when an active thread runs out of quota. Cross-provider switches preserve context via handoff.`}
+          settingKeys={["autoFallbackLimitedThreads"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["autoFallbackLimitedThreads"]}
+              checked={settings.autoFallbackLimitedThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ autoFallbackLimitedThreads: Boolean(checked) })
+              }
+              aria-label={gt`Auto-switch to fallback models`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("restore-primary-model-on-reset")}
+          description={gt`When an exhausted fallback chain wakes at quota reset, switch back to the original primary model if its quota has reset.`}
+          settingKeys={["restorePrimaryModelOnReset"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["restorePrimaryModelOnReset"]}
+              checked={settings.restorePrimaryModelOnReset}
+              onCheckedChange={(checked) =>
+                updateSettings({ restorePrimaryModelOnReset: Boolean(checked) })
+              }
+              aria-label={gt`Restore primary model on reset`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           {...setting("auto-resume-limited-threads")}
           description={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
           settingKeys={["autoResumeLimitedThreads"]}
@@ -2063,7 +2105,7 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           {...setting("snooze-limited-threads")}
-          description={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
+          description={gt`Snooze threads until the earliest usage limit reset once all configured fallback models are exhausted. Enable auto-resume to continue automatically.`}
           settingKeys={["snoozeLimitedThreads"]}
           control={
             <ScopedSwitch

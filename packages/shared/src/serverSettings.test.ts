@@ -17,8 +17,10 @@ import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
+  dedupeFallbackModelSelections,
   fallbackTextGenerationModelSelection,
   modelPreferencesMigrationPatch,
+  resolveFallbackModelSelections,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
   resolveReviewGuideModelSelection,
@@ -659,5 +661,39 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+  });
+
+  it("deduplicates fallbackModelSelections and mirrors legacy fallbackModelSelection", () => {
+    const modelB = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    const modelBDup = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+      { id: "reasoningEffort", value: "low" },
+    ]);
+    const modelC = createModelSelection(ProviderInstanceId.make("antigravity"), "gemini-3-pro", [
+      { id: "effort", value: "medium" },
+    ]);
+
+    expect(dedupeFallbackModelSelections([modelB, modelBDup, modelC])).toEqual([modelB, modelC]);
+
+    const patchedChain = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      fallbackModelSelections: [modelB, modelBDup, modelC],
+      autoFallbackLimitedThreads: true,
+    });
+    expect(patchedChain.fallbackModelSelections).toEqual([modelB, modelC]);
+    expect(patchedChain.fallbackModelSelection).toEqual(modelB);
+    expect(patchedChain.autoFallbackLimitedThreads).toBe(true);
+
+    const legacyHydrated = resolveFallbackModelSelections({
+      fallbackModelSelection: modelC,
+      fallbackModelSelections: [],
+    });
+    expect(legacyHydrated).toEqual([modelC]);
+
+    const legacyPatched = applyServerSettingsPatch(patchedChain, {
+      fallbackModelSelection: modelC,
+    });
+    expect(legacyPatched.fallbackModelSelections).toEqual([modelC]);
+    expect(legacyPatched.fallbackModelSelection).toEqual(modelC);
   });
 });

@@ -53,6 +53,18 @@ export const T3ProjectFileScript = Schema.Struct({
         "When true, T3 stops this action's terminal and child processes when its thread settles.",
     }),
   ),
+  runOnFallbackSwitch: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "When true, the script runs asynchronously when an active thread switches to a fallback model after hitting a provider quota limit.",
+    }),
+  ),
+  runOnFallbackExhausted: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "When true, the script runs asynchronously when all configured fallback models are exhausted and the thread enters snooze or manual-retry state.",
+    }),
+  ),
   async: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:

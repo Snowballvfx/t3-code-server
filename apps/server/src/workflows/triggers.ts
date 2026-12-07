@@ -2,6 +2,16 @@
 // a trigger takes that value as its payload: `Tick` for a schedule, `WebhookRequest` for a hook.
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
+import {
+  IsoDateTime,
+  ModelSelection,
+  NonNegativeInt,
+  OrchestrationV2FallbackExhaustedEntry,
+  PositiveInt,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
@@ -46,8 +56,44 @@ export interface OpenedTrigger {
   readonly labels?: ReadonlyArray<string> | undefined;
   readonly query?: string | undefined;
 }
+export const QuotaFallbackSwitchedTriggerPayload = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  originRunId: RunId,
+  failedRunId: RunId,
+  from: ModelSelection,
+  to: ModelSelection,
+  hopIndex: PositiveInt,
+  chainLength: NonNegativeInt,
+  failedResetAt: Schema.NullOr(IsoDateTime),
+});
+export type QuotaFallbackSwitchedTriggerPayload = typeof QuotaFallbackSwitchedTriggerPayload.Type;
+
+export const QuotaFallbackExhaustedTriggerPayload = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  originRunId: RunId,
+  latestRunId: RunId,
+  exhausted: Schema.Array(OrchestrationV2FallbackExhaustedEntry),
+  earliestResetAt: Schema.NullOr(IsoDateTime),
+  resumeModelSelection: Schema.optional(ModelSelection),
+  willSnooze: Schema.Boolean,
+  willAutoResume: Schema.Boolean,
+});
+export type QuotaFallbackExhaustedTriggerPayload = typeof QuotaFallbackExhaustedTriggerPayload.Type;
+
+export interface QuotaFallbackTrigger {
+  readonly kind: "quotaFallbackSwitched" | "quotaFallbackExhausted";
+  readonly id: string;
+  readonly project?: string | undefined;
+}
 /** `Fires` is what the trigger gives the run it starts. */
-export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger | OpenedTrigger) & {
+export type Trigger<Fires> = (
+  | ScheduleTrigger
+  | WebhookTrigger
+  | OpenedTrigger
+  | QuotaFallbackTrigger
+) & {
   readonly fires?: (value: Fires) => void;
 };
 
@@ -133,7 +179,7 @@ export const webhook = (
 /** Refuses two hooks of one name, or two triggers that would fire on the same thing. */
 export const checkTriggers = (
   workflow: string,
-  triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>,
+  triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger | QuotaFallbackTrigger>,
 ) => {
   const seen = new Set<string>();
   for (const trigger of triggers) {
@@ -187,4 +233,34 @@ export const pullRequestsOpened = (options: {
 }): Trigger<PullRequest> => {
   checkOptions("pullRequests.opened", options, ["project", "query"]);
   return { kind: "pullRequests", id: openedId("pullRequests", options), ...options };
+};
+
+/**
+ * A run whenever an active thread automatically switches to a fallback model after hitting a
+ * provider quota limit. Omit `project` to listen across all projects.
+ */
+export const quotaFallbackSwitched = (options?: {
+  readonly project?: string;
+}): Trigger<QuotaFallbackSwitchedTriggerPayload> => {
+  checkOptions("quotaFallbackSwitched", options, ["project"]);
+  return {
+    kind: "quotaFallbackSwitched",
+    id: `quotaFallbackSwitched:${options?.project ?? "*"}`,
+    ...(options?.project === undefined ? {} : { project: options.project }),
+  };
+};
+
+/**
+ * A run whenever a thread exhausts every model in its fallback chain before entering snooze or
+ * manual-retry state. Omit `project` to listen across all projects.
+ */
+export const quotaFallbackExhausted = (options?: {
+  readonly project?: string;
+}): Trigger<QuotaFallbackExhaustedTriggerPayload> => {
+  checkOptions("quotaFallbackExhausted", options, ["project"]);
+  return {
+    kind: "quotaFallbackExhausted",
+    id: `quotaFallbackExhausted:${options?.project ?? "*"}`,
+    ...(options?.project === undefined ? {} : { project: options.project }),
+  };
 };

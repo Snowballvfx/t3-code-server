@@ -952,6 +952,7 @@ export default function ChatView(props: ChatViewProps) {
             draftThread.projectId,
           ),
         fallbackSelection: settings.fallbackModelSelection,
+        fallbackSelections: settings.fallbackModelSelections,
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
         settings,
         projectId: draftThread.projectId,
@@ -2918,6 +2919,8 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
+          limitFallback: activeThreadShell.limitFallback ?? null,
+          providers: providerStatuses,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onChange: async (limitRecovery) => {

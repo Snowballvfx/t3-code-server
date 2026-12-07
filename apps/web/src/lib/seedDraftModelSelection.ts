@@ -16,19 +16,21 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
   const project = readProject(projectRef);
   const settings = readEnvironment(projectRef.environmentId)?.serverConfig?.settings;
   const providers = readEnvironmentProviders(projectRef.environmentId) ?? [];
-  const defaultSelection = settings
+  const effectiveSettings = settings
     ? resolveProjectSettings(settings, projectRef.projectId, project ?? undefined).settings
-        .defaultModelSelection
-    : (project?.defaultModelSelection ?? null);
+    : undefined;
+  const defaultSelection =
+    effectiveSettings?.defaultModelSelection ?? project?.defaultModelSelection ?? null;
   const resolution = resolveNewThreadModelSelection({
     defaultSelection:
       defaultSelection ??
       (useComposerDraftStore.getState().stickyActiveProvider !== null || !settings
         ? null
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
-    fallbackSelection: settings?.fallbackModelSelection ?? null,
+    fallbackSelection: effectiveSettings?.fallbackModelSelection ?? null,
+    ...(effectiveSettings ? { fallbackSelections: effectiveSettings.fallbackModelSelections } : {}),
     providers,
-    ...(settings ? { settings } : {}),
+    ...(effectiveSettings ? { settings: effectiveSettings } : {}),
     projectId: projectRef.projectId,
     now: Date.now(),
   });
