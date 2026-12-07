@@ -68,4 +68,33 @@ for (const [directory, prefix] of [
     NodeFS.writeFileSync(`assets/${directory}/${prefix}-${suffix}`, bytes);
   }
 }
-console.log("Applied T3 Code Server (unofficial) branding to the isolated build checkout.");
+
+// Default standalone server builds to an isolated data directory and port so users can run
+// the executable with no arguments alongside the official T3 Code Desktop app.
+const osJankPath = "apps/server/src/os-jank.ts";
+if (NodeFS.existsSync(osJankPath)) {
+  const osJank = NodeFS.readFileSync(osJankPath, "utf8");
+  const nextOsJank = osJank.replace(
+    'return join(yield* HostProcess.HomeDirectory, ".t3");',
+    'return join(yield* HostProcess.HomeDirectory, ".t3-server");',
+  );
+  if (nextOsJank === osJank) {
+    throw new Error(`Expected default baseDir pattern in ${osJankPath}`);
+  }
+  NodeFS.writeFileSync(osJankPath, nextOsJank);
+}
+
+const configPath = "apps/server/src/config.ts";
+if (NodeFS.existsSync(configPath)) {
+  const config = NodeFS.readFileSync(configPath, "utf8");
+  const nextConfig = config.replace(
+    "export const DEFAULT_PORT = 3773;",
+    "export const DEFAULT_PORT = 3774;",
+  );
+  if (nextConfig === config) {
+    throw new Error(`Expected DEFAULT_PORT pattern in ${configPath}`);
+  }
+  NodeFS.writeFileSync(configPath, nextConfig);
+}
+
+console.log("Applied T3 Code Server (unofficial) branding and defaults to the isolated build checkout.");

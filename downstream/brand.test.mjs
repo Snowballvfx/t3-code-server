@@ -10,6 +10,7 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "server-brand-"));
   try {
     for (const dir of [
+      "apps/server/src",
       "apps/web/src/components",
       "apps/web/public",
       "assets/prod",
@@ -23,6 +24,14 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
       "apps/web/src/copy.ts",
     ])
       NodeFS.writeFileSync(NodePath.join(root, file), "T3 Code");
+    NodeFS.writeFileSync(
+      NodePath.join(root, "apps/server/src/os-jank.ts"),
+      'return join(yield* HostProcess.HomeDirectory, ".t3");\n',
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(root, "apps/server/src/config.ts"),
+      "export const DEFAULT_PORT = 3773;\n",
+    );
     NodeChildProcess.execFileSync(
       process.execPath,
       [NodeURL.fileURLToPath(new URL("./brand.mjs", import.meta.url))],
@@ -49,6 +58,14 @@ NodeTest.test("build overlay replaces names, wordmark and every shipped web icon
     const ico = NodeFS.readFileSync(NodePath.join(root, "apps/web/public/favicon.ico"));
     NodeAssert.equal(ico.readUInt16LE(2), 1);
     NodeAssert.equal(ico.readUInt32LE(14), ico.length - 22);
+    NodeAssert.match(
+      NodeFS.readFileSync(NodePath.join(root, "apps/server/src/os-jank.ts"), "utf8"),
+      /\.t3-server/,
+    );
+    NodeAssert.match(
+      NodeFS.readFileSync(NodePath.join(root, "apps/server/src/config.ts"), "utf8"),
+      /DEFAULT_PORT = 3774/,
+    );
   } finally {
     NodeFS.rmSync(root, { recursive: true });
   }
