@@ -35,6 +35,46 @@ export type ThreadUnseenCompletionInput = Pick<EnvironmentThreadShell, "latestRu
 
 export type ThreadListRowStatusInput = ThreadListStatusInput & ThreadUnseenCompletionInput;
 
+export type ThreadActivelyWorkingInput = Pick<
+  EnvironmentThreadShell,
+  | "archivedAt"
+  | "deletedAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingSubagentRequest"
+  | "runtime"
+  | "blockedOnThreadWait"
+  | "connectionPhase"
+>;
+
+const ACTIVE_EXECUTING_RUNTIME_STATUSES = new Set<string>([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+]);
+
+/**
+ * Whether this thread's own agent is actively executing right now.
+ * Unlike `isThreadWorking`, excludes threads merely waiting on scheduled or background tasks
+ * (`runtime.status === "idle"` or `"waiting"`), blocked on another thread, paused for user
+ * approval or input, disconnected, archived/deleted, or only reflecting `remoteWorking`.
+ */
+export function isThreadActivelyWorking(thread: ThreadActivelyWorkingInput): boolean {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+  if (
+    thread.hasPendingApprovals ||
+    thread.hasPendingUserInput ||
+    thread.pendingSubagentRequest != null
+  ) {
+    return false;
+  }
+  if (resolveThreadConnectionStatus(thread) !== null) return false;
+  if (thread.blockedOnThreadWait === true) return false;
+  if (thread.runtime === null) return false;
+  return ACTIVE_EXECUTING_RUNTIME_STATUSES.has(thread.runtime.status);
+}
+
 export function hasUnseenCompletion(thread: ThreadUnseenCompletionInput): boolean {
   const completedAt = thread.latestRun?.completedAt;
   if (!completedAt) return false;
