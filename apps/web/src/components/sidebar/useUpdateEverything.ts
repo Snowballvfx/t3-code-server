@@ -83,12 +83,18 @@ export function useUpdateEverything(
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
-  // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // Servers follow the registry when this app updates in the same run, or when running against
+  // standalone/fork servers where there is no Electron desktop updater driving the check.
+  // Preview builds have no registry track. A managed fleet can install from an update mirror that
+  // trails the registry, so it keeps the version this app found.
+  const hasForkServer = machines.some(
+    (machine) =>
+      !machine.hostedByThisApp &&
+      machine.connected &&
+      machine.serverConfig?.environment.serverVersion.includes("-snowball.") === true,
+  );
   const registry = useAtomValue(
-    lookUpNewest &&
-      localUpdateVersion !== null &&
+    (!isElectron || hasForkServer || (lookUpNewest && localUpdateVersion !== null)) &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))

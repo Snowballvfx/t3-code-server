@@ -65,6 +65,22 @@ export function releaseIsPublished(upstreamTag, publishedTag) {
   return typeof publishedTag === "string" && publishedTag.startsWith(`${upstreamTag}-snowball.`);
 }
 
+export function shouldBuildRelease({
+  previousTag,
+  latestTag,
+  publishedTag,
+  publishedCommitish,
+  headSha,
+  force,
+}) {
+  if (force) return true;
+  if (previousTag !== latestTag) return true;
+  if (!releaseIsPublished(latestTag, publishedTag)) return true;
+  // Build a new fork revision whenever main has moved past the last published release commit,
+  // while skipping no-op runs right after publish() promotes the candidate commit to main.
+  return publishedCommitish !== headSha;
+}
+
 export function verifyArtifacts(directory, expectedSource) {
   const metadata = JSON.parse(
     NodeFS.readFileSync(NodePath.join(directory, "server-release.json"), "utf8"),
@@ -113,11 +129,17 @@ function prepare() {
     `refs/tags/${latest.tag_name}`,
   );
   const upstreamSha = git("rev-parse", "FETCH_HEAD^{commit}");
+  const headSha = git("rev-parse", "HEAD");
   validateAdvance(previous, { tag: latest.tag_name, sha: upstreamSha });
   if (
-    previous?.tag === latest.tag_name &&
-    releaseIsPublished(latest.tag_name, published?.tag_name) &&
-    process.env.FORCE_BUILD !== "true"
+    !shouldBuildRelease({
+      previousTag: previous?.tag,
+      latestTag: latest.tag_name,
+      publishedTag: published?.tag_name,
+      publishedCommitish: published?.target_commitish,
+      headSha,
+      force: process.env.FORCE_BUILD === "true",
+    })
   ) {
     NodeFS.appendFileSync(process.env.GITHUB_OUTPUT, "build=false\n");
     return;

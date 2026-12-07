@@ -59,4 +59,15 @@ describe("versionSkew", () => {
       });
     },
   );
+
+  it("detects newer fork revisions on the same upstream version", () => {
+    expect(resolveVersionMismatch("0.1.14-snowball.9.1", "0.1.14-snowball.10.1")).toEqual({
+      clientVersion: "0.1.14-snowball.10.1",
+      serverVersion: "0.1.14-snowball.9.1",
+      hint: MISMATCH_HINT,
+    });
+    expect(resolveVersionMismatch("0.1.14-snowball.10.1", "0.1.14-snowball.10.1")).toBeNull();
+    expect(resolveVersionMismatch("0.1.14-snowball.10.1", "0.1.14-snowball.9.1")).toBeNull();
+    expect(resolveVersionMismatch("0.1.14-snowball.9.1", "0.1.14")).toBeNull();
+  });
 });

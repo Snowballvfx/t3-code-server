@@ -11,12 +11,35 @@ import {
   validateAdvance,
   mergeUpstream,
   releaseIsPublished,
+  shouldBuildRelease,
 } from "./release.mjs";
 
 NodeTest.test("a main-branch promotion without publication cannot suppress the next retry", () => {
   NodeAssert.equal(releaseIsPublished("v0.1.14", undefined), false);
   NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.13-snowball.6.1"), false);
   NodeAssert.equal(releaseIsPublished("v0.1.14", "v0.1.14-snowball.7.1"), true);
+});
+
+NodeTest.test("fork pushes to main trigger a new build without looping after publish", () => {
+  const base = {
+    previousTag: "v0.1.14",
+    latestTag: "v0.1.14",
+    publishedTag: "v0.1.14-snowball.9.1",
+    publishedCommitish: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    headSha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    force: false,
+  };
+  // Already published at HEAD and upstream unchanged -> skip (prevents post-publish loop).
+  NodeAssert.equal(shouldBuildRelease(base), false);
+  // New fork commit pushed to main -> build a new revision.
+  NodeAssert.equal(
+    shouldBuildRelease({ ...base, headSha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }),
+    true,
+  );
+  // New upstream release -> build.
+  NodeAssert.equal(shouldBuildRelease({ ...base, latestTag: "v0.1.15" }), true);
+  // Forced dispatch -> build.
+  NodeAssert.equal(shouldBuildRelease({ ...base, force: true }), true);
 });
 
 NodeTest.test(
