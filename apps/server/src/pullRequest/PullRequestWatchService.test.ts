@@ -297,7 +297,7 @@ describe("PullRequestWatchService", () => {
       ).toMatchObject({ number: 1, watching: false, state: "merged" });
       expect(
         yield* harness.setWatching(true, { repository: "t3tools/t3code", number: 3 }),
-      ).toMatchObject({ watching: true, wasWatching: true });
+      ).toMatchObject({ watching: true, wasWatching: true, until: "checks" });
       expect(
         yield* harness.setWatching(false, { repository: "t3tools/t3code", number: 3 }),
       ).toMatchObject({ wasWatching: true });
@@ -305,6 +305,19 @@ describe("PullRequestWatchService", () => {
         { type: "thread.pull-request.watch", number: 3, watching: true, until: "checks" },
         { type: "thread.pull-request.watch", number: 3, watching: false },
       ]);
+
+      const allowed = yield* makeHarness({
+        allowPullRequestWatchUntilMerge: true,
+        thread: makeThread([
+          makeLink(3, { headBranch: "watched", watch: { ...watch, until: "merged" } }),
+        ]),
+      });
+      expect(
+        yield* allowed.setWatching(true, { repository: "t3tools/t3code", number: 3 }, "merged"),
+      ).toMatchObject({ watching: true, wasWatching: true, until: "merged" });
+      expect(
+        yield* allowed.setWatching(true, { repository: "t3tools/t3code", number: 3 }),
+      ).toMatchObject({ watching: true, wasWatching: true, until: "merged" });
     }),
   );
 
