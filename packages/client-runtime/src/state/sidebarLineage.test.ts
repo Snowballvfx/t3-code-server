@@ -113,9 +113,11 @@ describe("sidebar lineage", () => {
       settledOverride: null,
     };
     expect(
-      activeSidebarLineageThreads([owner], [owner, settledSubagent, activeSubagent], () => false).map(
-        (entry) => entry.id,
-      ),
+      activeSidebarLineageThreads(
+        [owner],
+        [owner, settledSubagent, activeSubagent],
+        () => false,
+      ).map((entry) => entry.id),
     ).toEqual(["owner", "active-subagent"]);
 
     const settledParent = {

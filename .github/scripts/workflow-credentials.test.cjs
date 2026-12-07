@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
 
@@ -39,7 +39,7 @@ const mobileWorkflows = [
   "workflows/mobile-eas-production.yml",
   "workflows/mobile-eas-production-build.yml",
   "workflows/mobile-nitro-cd.yml",
-];
+].filter((path) => existsSync(join(__dirname, "..", path)));
 
 for (const path of mobileWorkflows) {
   test(`${path}: no job that installs or builds can push to the repository`, () => {

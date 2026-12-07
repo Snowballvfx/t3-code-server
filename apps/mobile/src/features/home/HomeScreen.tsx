@@ -891,9 +891,7 @@ export function HomeScreen(props: HomeScreenProps) {
             <RowPressable
               accessibilityRole="button"
               accessibilityLabel={
-                item.collapsed
-                  ? gt`Expand ${{ name: label }}`
-                  : gt`Collapse ${{ name: label }}`
+                item.collapsed ? gt`Expand ${{ name: label }}` : gt`Collapse ${{ name: label }}`
               }
               accessibilityState={{ expanded: !item.collapsed }}
               onPress={() => toggleGroup(row.node.key)}
@@ -952,9 +950,7 @@ export function HomeScreen(props: HomeScreenProps) {
             className="min-h-11 justify-center px-3"
           >
             <AppText>
-              {row.hiddenCount === 0
-                ? gt`Show less`
-                : gt`Show ${{ count: row.hiddenCount }} more`}
+              {row.hiddenCount === 0 ? gt`Show less` : gt`Show ${{ count: row.hiddenCount }} more`}
             </AppText>
           </RowPressable>
         ) : null}
@@ -979,7 +975,6 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
     rowLayout,
   };
-
 
   // A hidden list gets no layout, so it never reports its rows as laid out.
   const hasRowsToLayOut = props.visible && hasAnyThreads && groupedItems.length > 0;
@@ -1136,7 +1131,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 onLoad={() => {
                   settleLaunchSplashHomeRows();
                   shelfAnchor.sync();
-                  activateVisibleRows(homeListItems);
+                  activateVisibleRows(groupedItems);
                 }}
                 onTouchStart={(event) => trackListTouches(event, true)}
                 onTouchEnd={(event) => trackListTouches(event, false)}

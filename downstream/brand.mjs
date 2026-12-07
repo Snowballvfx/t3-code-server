@@ -97,4 +97,6 @@ if (NodeFS.existsSync(configPath)) {
   NodeFS.writeFileSync(configPath, nextConfig);
 }
 
-console.log("Applied T3 Code Server (unofficial) branding and defaults to the isolated build checkout.");
+console.log(
+  "Applied T3 Code Server (unofficial) branding and defaults to the isolated build checkout.",
+);
