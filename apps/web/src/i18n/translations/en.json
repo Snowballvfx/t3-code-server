@@ -21190,6 +21190,17 @@
       "v": "v"
     }
   ],
+  "b49f904e66cf264c": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [["_gt_1"], ": 1 working agent"],
+        "other": [["_gt_2"], ": ", ["count"], " working agents"]
+      }
+    ]
+  ],
+  "ee5b6cf9c6c5ef8b": "Active working agents",
   "c7a96a282279387e": "update T3 Code on that machine",
   "4a537961b4c9ed6d": "not connected",
   "b65827a0bb2842d9": "needs a manual update",

@@ -23041,6 +23041,17 @@
       "v": "v"
     }
   ],
+  "b49f904e66cf264c": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [["_gt_1"], ": 1 aktywny agent"],
+        "other": [["_gt_2"], ": ", ["count"], " aktywnych agentów"]
+      }
+    ]
+  ],
+  "ee5b6cf9c6c5ef8b": "Aktywni pracujący agenci",
   "c7a96a282279387e": "zaktualizuj T3 Code na tym komputerze",
   "4a537961b4c9ed6d": "niepołączony",
   "b65827a0bb2842d9": "wymaga ręcznej aktualizacji",
