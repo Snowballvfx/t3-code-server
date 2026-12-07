@@ -81,21 +81,62 @@ export function shouldBuildRelease({
   return publishedCommitish !== headSha;
 }
 
+function parseSha256Sums(text) {
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) throw new Error("Archive integrity check failed");
+  const entries = new Map();
+  for (const line of lines) {
+    const match = /^([a-f0-9]{64})  ([^/\\\r\n]+)$/.exec(line);
+    if (!match || entries.has(match[2])) throw new Error("Archive integrity check failed");
+    entries.set(match[2], match[1]);
+  }
+  return entries;
+}
+
+function validateDesktopUpdateFeed(directory, version, installerName) {
+  const feedPath = NodePath.join(directory, "latest.yml");
+  const blockmapPath = NodePath.join(directory, `${installerName}.blockmap`);
+  if (!NodeFS.existsSync(feedPath) || !NodeFS.existsSync(blockmapPath)) {
+    throw new Error("Desktop updater feed or blockmap is missing");
+  }
+  const feed = NodeFS.readFileSync(feedPath, "utf8");
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedInstaller = installerName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (
+    !new RegExp(`^version:\\s*['"]?${escapedVersion}['"]?\\s*$`, "m").test(feed) ||
+    !new RegExp(`\\b${escapedInstaller}\\b`).test(feed)
+  ) {
+    throw new Error("Desktop updater feed does not match the staged installer");
+  }
+}
+
 export function verifyArtifacts(directory, expectedSource) {
   const metadata = JSON.parse(
     NodeFS.readFileSync(NodePath.join(directory, "server-release.json"), "utf8"),
   );
   if (!/^\d+\.\d+\.\d+-snowball\.\d+\.\d+$/.test(metadata.version ?? ""))
     throw new Error("Invalid personal artifact version");
-  const expectedName = `t3-${metadata.version}-win32-x64.zip`;
-  const sum = NodeFS.readFileSync(NodePath.join(directory, "SHA256SUMS"), "utf8").trim();
-  const match = /^([a-f0-9]{64})  ([^/\\\r\n]+)$/.exec(sum);
+  const expectedArchive = `t3-${metadata.version}-win32-x64.zip`;
+  const expectedInstaller = `T3-Code-${metadata.version}-x64.exe`;
+  const sums = parseSha256Sums(NodeFS.readFileSync(NodePath.join(directory, "SHA256SUMS"), "utf8"));
+  if (!sums.has(expectedArchive)) throw new Error("Archive integrity check failed");
+  for (const [name, expectedHash] of sums) {
+    const filePath = NodePath.join(directory, name);
+    if (!NodeFS.existsSync(filePath) || sha256(NodeFS.readFileSync(filePath)) !== expectedHash) {
+      throw new Error("Archive integrity check failed");
+    }
+  }
   if (
-    !match ||
-    match[2] !== expectedName ||
-    sha256(NodeFS.readFileSync(NodePath.join(directory, expectedName))) !== match[1]
-  )
-    throw new Error("Archive integrity check failed");
+    metadata.desktop ||
+    sums.has(expectedInstaller) ||
+    NodeFS.existsSync(NodePath.join(directory, "latest.yml"))
+  ) {
+    if (!sums.has(expectedInstaller)) throw new Error("Desktop installer integrity check failed");
+    validateDesktopUpdateFeed(directory, metadata.version, expectedInstaller);
+  }
   if (metadata.source !== expectedSource)
     throw new Error("Artifact source does not match the candidate");
   return metadata;
@@ -174,16 +215,23 @@ function manifest(directory) {
   const version = process.env.APP_VERSION;
   if (!/^\d+\.\d+\.\d+-snowball\.\d+\.\d+$/.test(version ?? ""))
     throw new Error("Invalid personal version");
-  const files = NodeFS.readdirSync(directory).filter((name) => /^t3-.*-win32-x64\.zip$/.test(name));
-  if (files.length !== 1 || !files[0].startsWith(`t3-${version}-`))
+  const entries = NodeFS.readdirSync(directory);
+  const archives = entries.filter((name) => /^t3-.*-win32-x64\.zip$/.test(name));
+  if (archives.length !== 1 || !archives[0].startsWith(`t3-${version}-`))
     throw new Error("Expected exactly the pinned Windows x64 archive");
+  const expectedInstaller = `T3-Code-${version}-x64.exe`;
+  const installers = entries.filter((name) => /^T3-Code-.*-x64\.exe$/.test(name));
+  if (installers.length !== 1 || installers[0] !== expectedInstaller)
+    throw new Error("Expected exactly the pinned Windows x64 desktop installer");
+  validateDesktopUpdateFeed(directory, version, expectedInstaller);
+  const checksumTargets = [...archives, ...installers];
   const provenance = JSON.parse(NodeFS.readFileSync("downstream/upstream.json", "utf8"));
   const migrations = NodeFS.readFileSync("apps/server/src/persistence/Migrations.ts", "utf8");
   const ids = [...migrations.matchAll(/\[\s*(\d+)\s*,/g)].map((m) => Number(m[1]));
   if (!ids.length) throw new Error("Cannot establish the database migration compatibility bound");
   NodeFS.writeFileSync(
     NodePath.join(directory, "SHA256SUMS"),
-    files
+    checksumTargets
       .map((name) => `${sha256(NodeFS.readFileSync(NodePath.join(directory, name)))}  ${name}\n`)
       .join(""),
   );
@@ -193,6 +241,11 @@ function manifest(directory) {
       {
         version,
         t3code: { databaseMigration: Math.max(...ids) },
+        desktop: {
+          installer: expectedInstaller,
+          blockmap: `${expectedInstaller}.blockmap`,
+          manifest: "latest.yml",
+        },
         upstream: provenance,
         source: git("rev-parse", "HEAD"),
         repository: config.repository,
@@ -220,7 +273,7 @@ function publish(directory) {
     "--title",
     `T3 Code Server ${metadata.version}`,
     "--notes",
-    `Unofficial fork server derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Windows x64 only. Official desktop client remains on its own update channel.`,
+    `Unofficial fork build derived from ${config.upstream} ${metadata.upstream.tag} (${metadata.upstream.sha}). Source ${metadata.source}. Includes Windows x64 standalone server archive and Windows x64 desktop installer with auto-update feed (latest.yml) pointing to ${config.repository}.`,
   ]);
   git("fetch", "origin", "main");
   // A concurrent maintenance change refuses promotion; the public feed stays on the previous release.

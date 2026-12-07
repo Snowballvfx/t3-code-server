@@ -141,6 +141,63 @@ NodeTest.test("publication rejects corrupted bytes and artifacts from another ca
   }
 });
 
+NodeTest.test(
+  "publication verifies desktop installer, blockmap, and latest.yml when present",
+  () => {
+    const directory = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), "personal-release-desktop-test-"),
+    );
+    try {
+      const version = "0.1.14-snowball.36.1";
+      const archive = `t3-${version}-win32-x64.zip`;
+      const installer = `T3-Code-${version}-x64.exe`;
+      const blockmap = `${installer}.blockmap`;
+      NodeFS.writeFileSync(NodePath.join(directory, archive), "archive");
+      NodeFS.writeFileSync(NodePath.join(directory, installer), "installer");
+      NodeFS.writeFileSync(NodePath.join(directory, blockmap), "blockmap");
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "latest.yml"),
+        `version: ${version}\nfiles:\n  - url: ${installer}\npath: ${installer}\n`,
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "server-release.json"),
+        JSON.stringify({
+          version,
+          source: "candidate",
+          desktop: { installer, blockmap, manifest: "latest.yml" },
+        }),
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "SHA256SUMS"),
+        `${sha256(Buffer.from("archive"))}  ${archive}\n${sha256(Buffer.from("installer"))}  ${installer}\n`,
+      );
+      NodeAssert.equal(verifyArtifacts(directory, "candidate").version, version);
+
+      // Mismatched version in latest.yml must be rejected.
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "latest.yml"),
+        `version: 0.1.14-snowball.99.1\npath: ${installer}\n`,
+      );
+      NodeAssert.throws(() => verifyArtifacts(directory, "candidate"), /updater feed/);
+
+      // Restore valid feed, then corrupt installer bytes.
+      NodeFS.writeFileSync(
+        NodePath.join(directory, "latest.yml"),
+        `version: ${version}\npath: ${installer}\n`,
+      );
+      NodeFS.writeFileSync(NodePath.join(directory, installer), "corrupt");
+      NodeAssert.throws(() => verifyArtifacts(directory, "candidate"), /integrity/);
+
+      // Restore valid installer, then remove blockmap.
+      NodeFS.writeFileSync(NodePath.join(directory, installer), "installer");
+      NodeFS.rmSync(NodePath.join(directory, blockmap));
+      NodeAssert.throws(() => verifyArtifacts(directory, "candidate"), /blockmap/);
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true });
+    }
+  },
+);
+
 NodeTest.test("upstream progression refuses a rollback or a moved admitted tag", () => {
   const previous = { tag: "v0.1.13", sha: "original" };
   NodeAssert.doesNotThrow(() => validateAdvance(previous, previous));
