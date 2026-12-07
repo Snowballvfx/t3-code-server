@@ -443,7 +443,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   yield* store.triggersKeep(
     latestDefinitions.flatMap((definition) =>
       definition.triggers.flatMap((trigger) =>
-        trigger.kind === "webhook" ? [] : [stateId(definition, trigger)],
+        trigger.kind === "webhook" ||
+        trigger.kind === "quotaFallbackSwitched" ||
+        trigger.kind === "quotaFallbackExhausted"
+          ? []
+          : [stateId(definition, trigger)],
       ),
     ),
   );
@@ -977,6 +981,16 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
+    if (trigger.kind === "quotaFallbackSwitched") {
+      return trigger.project
+        ? `quota fallback switched in ${trigger.project}`
+        : "quota fallback switched";
+    }
+    if (trigger.kind === "quotaFallbackExhausted") {
+      return trigger.project
+        ? `quota fallback exhausted in ${trigger.project}`
+        : "quota fallback exhausted";
+    }
     if (trigger.kind !== "schedule") {
       return `new ${trigger.kind === "issues" ? "issues" : "pull requests"} in ${trigger.project}`;
     }

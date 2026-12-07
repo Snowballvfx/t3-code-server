@@ -26,6 +26,7 @@ import {
 import {
   checkTriggers,
   type OpenedTrigger,
+  type QuotaFallbackTrigger,
   type ScheduleTrigger,
   type Trigger,
   type WebhookTrigger,
@@ -885,7 +886,9 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
   readonly resumeAfter: ReadonlyArray<Duration.Input>;
-  readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
+  readonly triggers: ReadonlyArray<
+    ScheduleTrigger | WebhookTrigger | OpenedTrigger | QuotaFallbackTrigger
+  >;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
   /** How many of its runs may go on at once; undefined for no limit. */

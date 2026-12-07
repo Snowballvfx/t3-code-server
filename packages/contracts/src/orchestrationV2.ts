@@ -498,12 +498,99 @@ export const OrchestrationV2ProviderCapabilities = Schema.Struct({
 });
 export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2ProviderCapabilities.Type;
 
+export const OrchestrationV2FallbackExhaustedReason = Schema.Literals([
+  "runtime_limit",
+  "preflight_quota",
+  "provider_unavailable",
+  "project_disabled",
+  "model_hidden",
+  "switch_rejected",
+  "hook_skipped",
+]);
+export type OrchestrationV2FallbackExhaustedReason =
+  typeof OrchestrationV2FallbackExhaustedReason.Type;
+
+export const OrchestrationV2FallbackExhaustedEntry = Schema.Struct({
+  modelSelection: ModelSelection,
+  resetAt: Schema.NullOr(IsoDateTime),
+  runId: Schema.optional(RunId),
+  reason: OrchestrationV2FallbackExhaustedReason,
+  recordedAt: IsoDateTime,
+});
+export type OrchestrationV2FallbackExhaustedEntry =
+  typeof OrchestrationV2FallbackExhaustedEntry.Type;
+
+export const OrchestrationV2LimitRecoveryFallback = Schema.Struct({
+  /** First run in the current recovery wave that hit usage_limit. */
+  originRunId: RunId,
+  /** Model selection active when the fallback wave began. */
+  originModelSelection: ModelSelection,
+  /** Number of fallback switches dispatched in this wave (0 = none dispatched yet). */
+  hopCount: NonNegativeInt,
+  /** Every primary or fallback candidate already exhausted or skipped in this wave. */
+  exhausted: Schema.Array(OrchestrationV2FallbackExhaustedEntry),
+  /** Model to resume on when earliest reset arrives (defaults to earliest resetting model). */
+  resumeModelSelection: Schema.optional(ModelSelection),
+  /** True once every eligible candidate in the chain has been exhausted or skipped. */
+  chainExhausted: Schema.Boolean,
+});
+export type OrchestrationV2LimitRecoveryFallback = typeof OrchestrationV2LimitRecoveryFallback.Type;
+
+export const OrchestrationV2ThreadFallbackPolicy = Schema.Literals(["default", "disabled"]);
+export type OrchestrationV2ThreadFallbackPolicy = typeof OrchestrationV2ThreadFallbackPolicy.Type;
+
+export const OrchestrationV2FallbackSwitchedPayload = Schema.Struct({
+  originRunId: RunId,
+  failedRunId: RunId,
+  from: ModelSelection,
+  to: ModelSelection,
+  hopIndex: PositiveInt,
+  chainLength: NonNegativeInt,
+  failedResetAt: Schema.NullOr(IsoDateTime),
+  skipped: Schema.Array(OrchestrationV2FallbackExhaustedEntry),
+});
+export type OrchestrationV2FallbackSwitchedPayload =
+  typeof OrchestrationV2FallbackSwitchedPayload.Type;
+
+export const OrchestrationV2FallbackSucceededPayload = Schema.Struct({
+  originRunId: RunId,
+  resolvedRunId: RunId,
+  originModelSelection: ModelSelection,
+  activeModelSelection: ModelSelection,
+  hopsUsed: NonNegativeInt,
+});
+export type OrchestrationV2FallbackSucceededPayload =
+  typeof OrchestrationV2FallbackSucceededPayload.Type;
+
+export const OrchestrationV2FallbackExhaustedPayload = Schema.Struct({
+  originRunId: RunId,
+  latestRunId: RunId,
+  exhausted: Schema.Array(OrchestrationV2FallbackExhaustedEntry),
+  earliestResetAt: Schema.NullOr(IsoDateTime),
+  resumeModelSelection: Schema.optional(ModelSelection),
+  willSnooze: Schema.Boolean,
+  willAutoResume: Schema.Boolean,
+});
+export type OrchestrationV2FallbackExhaustedPayload =
+  typeof OrchestrationV2FallbackExhaustedPayload.Type;
+
+export const OrchestrationV2FallbackRestoredPayload = Schema.Struct({
+  originRunId: RunId,
+  resumedRunId: RunId,
+  from: ModelSelection,
+  to: ModelSelection,
+  resetAt: IsoDateTime,
+});
+export type OrchestrationV2FallbackRestoredPayload =
+  typeof OrchestrationV2FallbackRestoredPayload.Type;
+
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  fallback: Schema.optional(OrchestrationV2LimitRecoveryFallback),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -512,12 +599,14 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  fallback: Schema.optional(OrchestrationV2LimitRecoveryFallback),
 }).check(
   Schema.makeFilter(
     (update) =>
       update.autoResume !== undefined ||
       update.snooze !== undefined ||
-      "A recovery update must include autoResume or snooze.",
+      update.fallback !== undefined ||
+      "A recovery update must include autoResume, snooze, or fallback.",
   ),
 );
 export type OrchestrationV2LimitRecoveryUpdate = typeof OrchestrationV2LimitRecoveryUpdate.Type;
@@ -616,6 +705,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  limitFallback: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryFallback)),
+  fallbackPolicy: Schema.optional(OrchestrationV2ThreadFallbackPolicy),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -923,6 +1014,8 @@ export const OrchestrationV2Run = Schema.Struct({
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
+  usageLimitFallbackOfRunId: Schema.optional(RunId),
+  usageLimitFallbackHop: Schema.optional(NonNegativeInt),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
@@ -2359,6 +2452,26 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.fallback.switched"),
+    payload: OrchestrationV2FallbackSwitchedPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.fallback.succeeded"),
+    payload: OrchestrationV2FallbackSucceededPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.fallback.exhausted"),
+    payload: OrchestrationV2FallbackExhaustedPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.fallback.restored"),
+    payload: OrchestrationV2FallbackRestoredPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.created"),
     payload: OrchestrationV2Run,
   }),
@@ -2603,6 +2716,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  limitFallback: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryFallback)),
+  fallbackPolicy: Schema.optional(OrchestrationV2ThreadFallbackPolicy),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -3336,6 +3451,26 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.fallback.switched"),
+    payload: OrchestrationV2FallbackSwitchedPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.fallback.succeeded"),
+    payload: OrchestrationV2FallbackSucceededPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.fallback.exhausted"),
+    payload: OrchestrationV2FallbackExhaustedPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.fallback.restored"),
+    payload: OrchestrationV2FallbackRestoredPayload,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.created"),
     payload: OrchestrationV2RunJson,
   }),
@@ -3645,6 +3780,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
+    limitFallback: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryFallback)),
+    fallbackPolicy: Schema.optional(OrchestrationV2ThreadFallbackPolicy),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),
@@ -3787,6 +3924,9 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
+    usageLimitFallbackOfRunId: Schema.optional(RunId),
+    usageLimitFallbackHop: Schema.optional(NonNegativeInt),
+    limitFallback: Schema.optional(OrchestrationV2LimitRecoveryFallback),
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),

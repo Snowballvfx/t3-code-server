@@ -37,8 +37,10 @@ import {
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
+  type OrchestrationV2LimitRecoveryFallback,
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
+  PositiveInt,
   type OrchestrationV2ServerCommand,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
@@ -474,7 +476,8 @@ export interface OrchestratorV2Shape {
   readonly autoArmLimitRecovery: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
-    readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
+    readonly limitRecovery?: OrchestrationV2LimitRecoveryUpdate;
+    readonly limitFallback?: OrchestrationV2LimitRecoveryFallback | null;
   }) => Effect.Effect<void, OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -933,7 +936,8 @@ function mayStartSubagentFollowup(
   return (
     command.createdBy === "user" ||
     command.creationSource === "mcp" ||
-    command.usageLimitContinuationOfRunId !== undefined
+    command.usageLimitContinuationOfRunId !== undefined ||
+    command.usageLimitFallbackOfRunId !== undefined
   );
 }
 
@@ -5257,12 +5261,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The thread is settled. Un-settle it to resume at the reset.",
         });
       }
+      const exhaustedChainResetMatch =
+        command.limitRecovery.fallback?.chainExhausted === true &&
+        command.limitRecovery.fallback.exhausted.some(
+          (entry) => entry.resetAt === command.limitRecovery?.resetAt,
+        );
       if (
         !Number.isFinite(resetMs) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
-        failure.resetAt !== command.limitRecovery.resetAt ||
+        (!exhaustedChainResetMatch && failure.resetAt !== command.limitRecovery.resetAt) ||
         resetMs <= DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
@@ -5381,6 +5390,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             archivedAt: now,
+            limitFallback: null,
             titleRegeneration: null,
             guestShare: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
@@ -5400,6 +5410,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
+            limitFallback: null,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             unsettledAt: null,
             pinnedAt: null,
@@ -5549,10 +5560,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          const nextLimitFallback =
+            command.limitFallback !== undefined
+              ? command.limitFallback
+              : command.limitRecovery === null
+                ? null
+                : command.limitRecovery?.fallback !== undefined
+                  ? command.limitRecovery.fallback
+                  : thread.limitFallback;
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
+            ...(command.limitFallback === undefined &&
+            command.limitRecovery !== null &&
+            command.limitRecovery?.fallback === undefined
+              ? {}
+              : { limitFallback: nextLimitFallback }),
+            ...(command.fallbackPolicy === undefined
+              ? {}
+              : { fallbackPolicy: command.fallbackPolicy }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -5974,6 +6001,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
+            limitFallback: null,
             updatedAt: now,
           };
       }
@@ -6081,6 +6109,60 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (
+      command.type === "thread.metadata.update" &&
+      updatedThread.limitFallback?.chainExhausted === true &&
+      thread.limitFallback?.chainExhausted !== true
+    ) {
+      const exhaustedWave = updatedThread.limitFallback;
+      const recovery = updatedThread.limitRecovery;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.fallback.exhausted",
+        threadId: command.threadId,
+        providerInstanceId: updatedThread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          originRunId: exhaustedWave.originRunId,
+          latestRunId: recovery?.runId ?? exhaustedWave.originRunId,
+          exhausted: exhaustedWave.exhausted,
+          earliestResetAt: recovery?.resetAt ?? null,
+          ...(exhaustedWave.resumeModelSelection === undefined
+            ? {}
+            : { resumeModelSelection: exhaustedWave.resumeModelSelection }),
+          willSnooze: recovery?.snooze === true,
+          willAutoResume: recovery?.autoResume === true,
+        },
+      });
+    } else if (
+      command.type === "thread.metadata.update" &&
+      command.limitFallback === null &&
+      thread.limitFallback != null &&
+      !thread.limitFallback.chainExhausted &&
+      command.commandId.startsWith("limit-fallback-clear:")
+    ) {
+      const resolvedRunId = RunId.make(
+        command.commandId.slice(`limit-fallback-clear:${command.threadId}:`.length),
+      );
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.fallback.succeeded",
+        threadId: command.threadId,
+        providerInstanceId: updatedThread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          originRunId: thread.limitFallback.originRunId,
+          resolvedRunId,
+          originModelSelection: thread.limitFallback.originModelSelection,
+          activeModelSelection: updatedThread.modelSelection,
+          hopsUsed: thread.limitFallback.hopCount,
+        },
+      });
+    }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
@@ -7722,6 +7804,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,
       command.usageLimitContinuationOfRunId,
+      command.usageLimitFallbackOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
       ...(command.dispatchMode.type === "steer_active" ||
@@ -7820,6 +7903,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const isChainExhaustedRecovery = recovery?.fallback?.chainExhausted === true;
+      const crossProviderResumeAllowed =
+        isChainExhaustedRecovery && recovery.fallback?.resumeModelSelection !== undefined;
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
@@ -7827,12 +7913,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !recovery?.autoResume ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
-        recovery.resetAt !== failure.resetAt ||
+        (!isChainExhaustedRecovery && recovery.resetAt !== failure.resetAt) ||
         Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
-        projection.thread.providerInstanceId !== run.providerInstanceId ||
+        (!crossProviderResumeAllowed &&
+          projection.thread.providerInstanceId !== run.providerInstanceId) ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         (projection.thread.snoozedUntil != null &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
@@ -7854,6 +7941,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? { limitRecovery: { ...recovery, requestId: command.commandId } }
               : {}),
           },
+        });
+        return;
+      }
+    }
+
+    if (command.usageLimitFallbackOfRunId !== undefined) {
+      const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
+      const failure = latestRootProviderFailure(run, projection.turnItems);
+      const now = yield* DateTime.now;
+      if (
+        run?.id !== command.usageLimitFallbackOfRunId ||
+        failure?.class !== "usage_limit" ||
+        threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        projection.thread.fallbackPolicy === "disabled" ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        (yield* stopReachedRun(command, command.threadId, run.id))
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: projection.thread,
         });
         return;
       }
@@ -8148,6 +8263,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const continuedRunId =
       command.restartContinuationOfRunId ??
       command.usageLimitContinuationOfRunId ??
+      command.usageLimitFallbackOfRunId ??
       command.manualContinuationOfRunId;
     const outputSchema =
       command.outputSchema ??
@@ -8773,6 +8889,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.usageLimitFallbackOfRunId === undefined
+          ? {}
+          : { usageLimitFallbackOfRunId: command.usageLimitFallbackOfRunId }),
+        ...(command.usageLimitFallbackHop === undefined
+          ? {}
+          : { usageLimitFallbackHop: command.usageLimitFallbackHop }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
@@ -8969,16 +9091,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (transfer) => transfer.id !== pendingMergeBackTransfer?.id,
     );
     const now = yield* DateTime.now;
+    const previousModelSelection = projection.thread.modelSelection;
+    const nextLimitFallbackForDispatch =
+      command.usageLimitFallbackOfRunId !== undefined
+        ? (command.limitFallback ?? projection.thread.limitFallback ?? null)
+        : command.usageLimitContinuationOfRunId !== undefined || command.createdBy === "user"
+          ? null
+          : projection.thread.limitFallback;
+    const fallbackStateChanged = nextLimitFallbackForDispatch !== projection.thread.limitFallback;
     if (
       !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
-      projection.thread.providerInstanceId !== modelSelection.instanceId
+      projection.thread.providerInstanceId !== modelSelection.instanceId ||
+      fallbackStateChanged
     ) {
+      const providerOrModelChanged =
+        !modelSelectionsEqual(projection.thread.modelSelection, modelSelection) ||
+        projection.thread.providerInstanceId !== modelSelection.instanceId;
       yield* emit(
         events,
         command,
       )({
-        type:
-          projection.thread.providerInstanceId === modelSelection.instanceId
+        type: !providerOrModelChanged
+          ? "thread.metadata-updated"
+          : projection.thread.providerInstanceId === modelSelection.instanceId
             ? "thread.model-selection-updated"
             : "thread.provider-switched",
         threadId: command.threadId,
@@ -8988,7 +9123,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...projection.thread,
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
+          ...(nextLimitFallbackForDispatch === undefined
+            ? {}
+            : { limitFallback: nextLimitFallbackForDispatch }),
           updatedAt: now,
+        },
+      });
+    }
+    if (command.usageLimitFallbackOfRunId !== undefined && command.limitFallback !== undefined) {
+      const failedEntry = command.limitFallback.exhausted.findLast(
+        (entry) => entry.runId === command.usageLimitFallbackOfRunId,
+      );
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.fallback.switched",
+        threadId: command.threadId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          originRunId: command.limitFallback.originRunId,
+          failedRunId: command.usageLimitFallbackOfRunId,
+          from: previousModelSelection,
+          to: modelSelection,
+          hopIndex: PositiveInt.make(
+            Math.max(1, command.usageLimitFallbackHop ?? command.limitFallback.hopCount),
+          ),
+          chainLength: command.limitFallback.exhausted.length,
+          failedResetAt: failedEntry?.resetAt ?? null,
+          skipped: command.limitFallback.exhausted.filter(
+            (entry) => entry.reason !== "runtime_limit",
+          ),
+        },
+      });
+    } else if (
+      command.usageLimitContinuationOfRunId !== undefined &&
+      projection.thread.limitRecovery?.fallback !== undefined
+    ) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.fallback.restored",
+        threadId: command.threadId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          originRunId: projection.thread.limitRecovery.fallback.originRunId,
+          resumedRunId: idAllocator.derive.run({
+            threadId: command.threadId,
+            ordinal: nextRunOrdinal(projection),
+          }),
+          from: previousModelSelection,
+          to: modelSelection,
+          resetAt: projection.thread.limitRecovery.resetAt,
         },
       });
     }
@@ -9200,6 +9389,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+        ...(command.usageLimitFallbackOfRunId === undefined
+          ? {}
+          : { usageLimitFallbackOfRunId: command.usageLimitFallbackOfRunId }),
+        ...(command.usageLimitFallbackHop === undefined
+          ? {}
+          : { usageLimitFallbackHop: command.usageLimitFallbackHop }),
         ...(dispatchMode.type === "defer_start" && dispatchMode.workspaceStrategy !== undefined
           ? { workspacePreparation: dispatchMode.workspaceStrategy }
           : {}),
@@ -10057,6 +10252,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
+      ...(command.usageLimitFallbackOfRunId === undefined
+        ? {}
+        : { usageLimitFallbackOfRunId: command.usageLimitFallbackOfRunId }),
+      ...(command.usageLimitFallbackHop === undefined
+        ? {}
+        : { usageLimitFallbackHop: command.usageLimitFallbackHop }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
       ...output,
@@ -10857,6 +11058,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.notification === undefined &&
         command.createdBy !== "user" &&
         command.usageLimitContinuationOfRunId === undefined &&
+        command.usageLimitFallbackOfRunId === undefined &&
         command.senderThreadId === child.id)
     )
       return;
@@ -18653,17 +18855,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
+            input.limitRecovery !== undefined &&
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          const command = { type: "thread.metadata.update", ...input } as const;
+          if (
+            input.limitRecovery === undefined &&
+            input.limitFallback !== undefined &&
+            input.limitFallback !== null &&
+            thread.limitFallback?.originRunId === input.limitFallback.originRunId &&
+            thread.limitFallback.chainExhausted === input.limitFallback.chainExhausted &&
+            thread.limitFallback.exhausted.length === input.limitFallback.exhausted.length
+          )
+            return;
+          const command = {
+            type: "thread.metadata.update",
+            commandId: input.commandId,
+            threadId: input.threadId,
+            ...(input.limitRecovery === undefined ? {} : { limitRecovery: input.limitRecovery }),
+            ...(input.limitFallback === undefined ? {} : { limitFallback: input.limitFallback }),
+          } as const;
+          const runIdToCheck = input.limitRecovery?.runId ?? input.limitFallback?.originRunId;
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
-          const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
+          const stopped =
+            runIdToCheck !== undefined
+              ? yield* stopReachedRun(command, input.threadId, runIdToCheck)
+              : false;
           yield* dispatchWithReceiptEffect(
-            stopped
+            stopped && input.limitRecovery !== undefined
               ? {
                   ...command,
                   limitRecovery: { ...input.limitRecovery, autoResume: false, snooze: false },

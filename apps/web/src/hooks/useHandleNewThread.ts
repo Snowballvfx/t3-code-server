@@ -186,9 +186,10 @@ export function createNewThreadHandler(router: AnyRouter) {
               targetServerSettings,
               projectRef.projectId,
             )),
-      fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
+      fallbackSelection: projectSettings.settings.fallbackModelSelection ?? null,
+      fallbackSelections: projectSettings.settings.fallbackModelSelections,
       providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-      settings: targetServerSettings,
+      settings: projectSettings.settings,
       projectId: projectRef.projectId,
       now: Date.now(),
     });

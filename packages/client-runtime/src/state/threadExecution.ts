@@ -669,14 +669,15 @@ export function limitRecoveryOwnsSnooze(input: {
   readonly snoozedUntil: string | null | undefined;
 }): boolean {
   const { runId, resetAt, recovery, snoozedUntil } = input;
+  const effectiveResetAt = recovery?.fallback?.chainExhausted === true ? recovery.resetAt : resetAt;
   return (
     recovery?.snooze === true &&
     runId != null &&
     recovery.runId === runId &&
-    resetAt != null &&
-    recovery.resetAt === resetAt &&
+    effectiveResetAt != null &&
+    recovery.resetAt === effectiveResetAt &&
     snoozedUntil != null &&
-    Date.parse(snoozedUntil) === Date.parse(resetAt)
+    Date.parse(snoozedUntil) === Date.parse(effectiveResetAt)
   );
 }
 

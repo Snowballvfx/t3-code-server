@@ -352,6 +352,11 @@ export function applyOrchestrationV2ProjectionEvent(
         ...projection,
         thread: applyOrchestrationV2ThreadVisit(projection.thread, event.payload),
       };
+    case "thread.fallback.switched":
+    case "thread.fallback.succeeded":
+    case "thread.fallback.exhausted":
+    case "thread.fallback.restored":
+      return projection;
     case "run.created":
     case "run.updated": {
       // Lifecycle updates carry the run as it was when the turn started. What the run returned

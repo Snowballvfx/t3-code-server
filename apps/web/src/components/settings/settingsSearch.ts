@@ -347,11 +347,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "fallback-model",
-    title: msg("Fallback model"),
+    title: msg("Fallback models"),
     to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: [msg("fallback agent provider out of usage new threads")],
-    environmentOnly: true,
+    scope: "project-defaults",
+    searchTerms: [
+      msg("fallback chain list effort reasoning agent provider out of usage quota cascade snooze"),
+    ],
   },
   {
     id: "default-permissions",
@@ -527,6 +528,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("snooze presets times later tonight tomorrow next week remind")],
     environmentOnly: true,
     scope: "environment-defaults",
+  },
+  {
+    id: "auto-fallback-limited-threads",
+    title: msg("Auto-switch to fallback models"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("usage quota rate limit fallback chain switch handoff snooze")],
+  },
+  {
+    id: "restore-primary-model-on-reset",
+    title: msg("Restore primary model on reset"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("usage quota rate limit fallback primary model reset restore")],
   },
   {
     id: "snooze-limited-threads",

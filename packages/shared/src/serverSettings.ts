@@ -3,6 +3,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  MAX_FALLBACK_MODEL_SELECTIONS,
   defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
@@ -384,6 +385,38 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+export function fallbackModelSelectionKey(
+  selection: Pick<ModelSelection, "instanceId" | "model">,
+): string {
+  return `${selection.instanceId}\0${selection.model}`;
+}
+
+/** Deduplicate fallback chain entries by (instanceId, model) while preserving priority order. */
+export function dedupeFallbackModelSelections(
+  selections: ReadonlyArray<ModelSelection>,
+): ReadonlyArray<ModelSelection> {
+  const seen = new Set<string>();
+  const result: Array<ModelSelection> = [];
+  for (const selection of selections) {
+    const key = fallbackModelSelectionKey(selection);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(selection);
+    if (result.length >= MAX_FALLBACK_MODEL_SELECTIONS) break;
+  }
+  return result;
+}
+
+/** Resolve the effective fallback chain, hydrating from legacy single fallbackModelSelection when needed. */
+export function resolveFallbackModelSelections(
+  settings: Pick<ServerSettings, "fallbackModelSelection" | "fallbackModelSelections">,
+): ReadonlyArray<ModelSelection> {
+  if (settings.fallbackModelSelections.length > 0) {
+    return dedupeFallbackModelSelections(settings.fallbackModelSelections);
+  }
+  return settings.fallbackModelSelection !== null ? [settings.fallbackModelSelection] : [];
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -411,6 +444,7 @@ export function applyServerSettingsPatch(
     mcpServers: mcpServersPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
+    fallbackModelSelections: fallbackModelSelectionsPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
@@ -605,9 +639,21 @@ export function applyServerSettingsPatch(
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
       : {}),
-    ...(patch.fallbackModelSelection !== undefined
-      ? { fallbackModelSelection: patch.fallbackModelSelection }
-      : {}),
+    ...(fallbackModelSelectionsPatch !== undefined
+      ? (() => {
+          const normalized = dedupeFallbackModelSelections(fallbackModelSelectionsPatch);
+          return {
+            fallbackModelSelections: normalized,
+            fallbackModelSelection: normalized[0] ?? null,
+          };
+        })()
+      : patch.fallbackModelSelection !== undefined
+        ? {
+            fallbackModelSelection: patch.fallbackModelSelection,
+            fallbackModelSelections:
+              patch.fallbackModelSelection === null ? [] : [patch.fallbackModelSelection],
+          }
+        : {}),
     ...(patch.speechPostProcessingModelSelection !== undefined
       ? { speechPostProcessingModelSelection: patch.speechPostProcessingModelSelection }
       : {}),

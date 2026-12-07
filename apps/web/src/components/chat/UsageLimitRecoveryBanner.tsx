@@ -3,8 +3,10 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m, type MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
+  type OrchestrationV2LimitRecoveryFallback,
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
@@ -33,6 +35,8 @@ type RecoveryProps = {
   requestPending: boolean;
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
+  limitFallback?: OrchestrationV2LimitRecoveryFallback | null;
+  providers?: ReadonlyArray<ServerProvider>;
   timestampFormat: TimestampFormat;
   resetPassed?: boolean;
   displayPassed?: boolean;
@@ -45,39 +49,64 @@ function parseEpochMs(isoDate: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function effectiveLimitResetAt(
+  props: Pick<RecoveryProps, "runId" | "resetAt" | "recovery">,
+): string | null {
+  if (props.recovery?.runId === props.runId && props.recovery.fallback?.chainExhausted === true) {
+    return props.recovery.resetAt;
+  }
+  return props.resetAt;
+}
+
+function resolveModelLabel(
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: string,
+  model: string,
+): string {
+  return (
+    providers
+      ?.find((provider) => provider.instanceId === instanceId)
+      ?.models.find((candidate) => candidate.slug === model)?.name ?? model
+  );
+}
+
 function limitRecoveryScheduleState(
   props: Pick<
     RecoveryProps,
     "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery" | "snoozedUntil"
   >,
 ) {
+  const effectiveResetAt = effectiveLimitResetAt(props);
   // The server refuses recovery changes while a request is pending.
   const canSchedule =
     !props.settled &&
     !props.requestPending &&
-    props.resetAt !== null &&
-    Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
+    effectiveResetAt !== null &&
+    Date.parse(effectiveResetAt) > Date.parse(props.stoppedAt);
   const resumes =
     canSchedule &&
     props.recovery?.runId === props.runId &&
-    props.recovery.resetAt === props.resetAt &&
+    props.recovery.resetAt === effectiveResetAt &&
     props.recovery.autoResume;
   const displayAt =
     resumes &&
-    props.resetAt &&
+    effectiveResetAt &&
     props.snoozedUntil &&
-    Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
+    Date.parse(props.snoozedUntil) > Date.parse(effectiveResetAt)
       ? props.snoozedUntil
-      : props.resetAt;
-  return { canSchedule, resumes, displayAt };
+      : effectiveResetAt;
+  return { canSchedule, resumes, displayAt, effectiveResetAt };
 }
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
-  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
-  const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
+  const scheduleState = props === null ? null : limitRecoveryScheduleState(props);
+  const displayAt = scheduleState?.displayAt ?? null;
+  const resetPassed = useDeadlinePassed(
+    scheduleState === null ? null : parseEpochMs(scheduleState.effectiveResetAt),
+  );
   const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
   if (props === null) return null;
   return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
@@ -87,8 +116,19 @@ function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
-  const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
+  const { runId, errorCode, timestampFormat } = props;
+  const { canSchedule, resumes, displayAt, effectiveResetAt } = limitRecoveryScheduleState(props);
+  const resetAt = effectiveResetAt;
+  const fallbackWave = props.limitFallback ?? props.recovery?.fallback ?? null;
+  const exhaustedCount = fallbackWave?.chainExhausted === true ? fallbackWave.exhausted.length : 0;
+  const resumeModelLabel =
+    fallbackWave?.chainExhausted === true && fallbackWave.resumeModelSelection
+      ? resolveModelLabel(
+          props.providers,
+          fallbackWave.resumeModelSelection.instanceId,
+          fallbackWave.resumeModelSelection.model,
+        )
+      : null;
   const resetAtMs = parseEpochMs(resetAt);
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
@@ -96,14 +136,14 @@ function usageLimitRecoveryBannerItem(
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions = canSchedule ? (
-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
+    <RecoveryActions key={`${runId}:${resetAt}`} {...props} resetAt={resetAt} />
   ) : null;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
-  const resetDescription =
+  const baseResetDescription =
     formattedTime !== null
       ? resumesUpcoming
         ? resolve(msg`Resumes ${{ time: formattedTime }}`)
@@ -111,13 +151,21 @@ function usageLimitRecoveryBannerItem(
           ? resolve(msg`Reset ${{ time: formattedTime }}`)
           : resolve(msg`Resets ${{ time: formattedTime }}`)
       : resolve(msg("Reset time unavailable; retry manually"));
+  const resetDescription =
+    exhaustedCount > 1 && resumeModelLabel !== null && formattedTime !== null
+      ? `${baseResetDescription} (${resolve(msg`${{ model: resumeModelLabel }} resets first`)})`
+      : baseResetDescription;
+  const bannerTitle =
+    exhaustedCount > 1
+      ? resolve(msg`All ${{ count: exhaustedCount }} models reached usage limits`)
+      : resolve(msg("Usage limit reached"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title: bannerTitle,
       description: resetDescription,
       actions: recoveryActions,
     };
@@ -177,6 +225,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
       await onChange({
         runId,
         resetAt,
+        ...(recovery?.fallback !== undefined ? { fallback: recovery.fallback } : {}),
         ...(action === "resume" ? { autoResume: !scheduled } : { snooze: !snoozed }),
       });
     } catch (cause) {

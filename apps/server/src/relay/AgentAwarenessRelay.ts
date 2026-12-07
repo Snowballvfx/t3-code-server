@@ -101,6 +101,9 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.settled":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
+    case "thread.fallback.switched":
+    case "thread.fallback.exhausted":
+    case "thread.fallback.restored":
     case "run.created":
     case "run.updated":
     case "runtime-request.updated":
@@ -122,6 +125,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.visited":
     case "thread.visit-recorded":
     case "thread.marked-unread":
+    case "thread.fallback.succeeded":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "run.background-work-cancelled":

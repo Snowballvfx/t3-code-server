@@ -162,7 +162,9 @@ function sameProjectWorktreePolicies(left: ServerSettings, right: ServerSettings
 type LimitRecoverySettings = Pick<
   ServerSettings,
   "autoResumeLimitedThreads" | "snoozeLimitedThreads"
->;
+> & {
+  readonly autoFallbackLimitedThreads?: boolean;
+};
 
 export function storageCleanupThreadIdle(
   thread: OrchestrationV2ThreadShell,
@@ -202,14 +204,28 @@ function heldForLimitRecovery(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled"
   )
     return false;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  if (
+    settings.autoFallbackLimitedThreads === true &&
+    thread.fallbackPolicy !== "disabled" &&
+    thread.limitFallback?.chainExhausted !== true
+  ) {
+    return true;
+  }
   const recovery = thread.limitRecovery;
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
+  const effectiveResetAt =
+    recovery?.runId === thread.latestRunId && recovery.fallback?.chainExhausted === true
+      ? recovery.resetAt
+      : thread.usageLimitResetAt;
+  if (!effectiveResetAt) return false;
+  const resetMs = Date.parse(effectiveResetAt);
+  if (
+    recovery?.runId === thread.latestRunId &&
+    (recovery.resetAt === effectiveResetAt || recovery.fallback?.chainExhausted === true)
+  )
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
   // The recovery worker arms this failure on a later tick; hold it until then.
