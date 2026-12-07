@@ -284,6 +284,126 @@ it("groups dispatched descendants under openable parents and reveals a selected 
     .toBeVisible();
 });
 
+it("buckets working lineages into the Working shelf and bumps completed lineages to the top of Active", async () => {
+  using stack = new DisposableStack();
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarThreadGrouping: "lineage",
+    sidebarWorkingShelfEnabled: true,
+  });
+  const demo = project("lineage-working-project");
+  const doneParent = {
+    ...threadShell(demo.id, 10),
+    title: "Finished parent",
+    createdAt: "2026-01-01T00:10:00.000Z",
+    latestRun: {
+      runId: "run-done-parent" as never,
+      status: "completed" as const,
+      requestedAt: "2026-01-01T00:10:00.000Z",
+      startedAt: null,
+      completedAt: "2026-01-01T00:15:00.000Z",
+      assistantMessageId: null,
+    },
+  };
+  const doneChild = {
+    ...threadShell(demo.id, 11),
+    title: "Finished child",
+    dispatchedFrom: scopeThreadRef(demo.environmentId, doneParent.id),
+    createdAt: "2026-01-01T00:12:00.000Z",
+    latestRun: {
+      runId: "run-done-child" as never,
+      status: "completed" as const,
+      requestedAt: "2026-01-01T00:12:00.000Z",
+      startedAt: null,
+      completedAt: "2026-01-01T03:00:00.000Z",
+      assistantMessageId: null,
+    },
+  };
+  const standalone = {
+    ...threadShell(demo.id, 12),
+    title: "Standalone finished",
+    createdAt: "2026-01-01T02:00:00.000Z",
+    latestRun: {
+      runId: "run-standalone" as never,
+      status: "completed" as const,
+      requestedAt: "2026-01-01T02:00:00.000Z",
+      startedAt: null,
+      completedAt: "2026-01-01T02:00:00.000Z",
+      assistantMessageId: null,
+    },
+  };
+  const workingParent = {
+    ...threadShell(demo.id, 13),
+    title: "Parent with working child",
+    createdAt: "2026-01-01T01:00:00.000Z",
+  };
+  const workingChild = {
+    ...threadShell(demo.id, 14),
+    title: "Working subagent",
+    dispatchedFrom: scopeThreadRef(demo.environmentId, workingParent.id),
+    createdAt: "2026-01-01T01:05:00.000Z",
+    remoteWorking: true,
+  };
+  const ref = scopeThreadRef(demo.environmentId, standalone.id);
+  vi.mocked(useProjects).mockReturnValue([demo]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    doneParent,
+    doneChild,
+    standalone,
+    workingParent,
+    workingChild,
+  ]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: ref });
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: standalone,
+    defaultProjectRef: scopeProjectRef(demo.environmentId, demo.id),
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: ref,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  // Working shelf should appear with count 1 and hide the working lineage while collapsed
+  const workingToggle = screen.getByRole("button", { name: /Working/i });
+  await expect.element(workingToggle).toBeVisible();
+  expect(
+    screen.container.querySelector(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(demo.environmentId, workingParent.id))}"]`,
+    ),
+  ).toBeNull();
+
+  // Finished parent (whose child completed at 03:00) is bumped above Standalone finished (02:00)
+  const doneParentKey = scopedThreadKey(scopeThreadRef(demo.environmentId, doneParent.id));
+  const standaloneKey = scopedThreadKey(scopeThreadRef(demo.environmentId, standalone.id));
+  const renderedRows = [...screen.container.querySelectorAll("[data-sidebar-row]")].map((el) =>
+    el.getAttribute("data-sidebar-row"),
+  );
+  expect(renderedRows.indexOf(doneParentKey)).toBeGreaterThanOrEqual(0);
+  expect(renderedRows.indexOf(standaloneKey)).toBeGreaterThan(renderedRows.indexOf(doneParentKey));
+
+  // Expanding the Working shelf reveals the parent and its working child together
+  await userEvent.click(workingToggle);
+  await expect
+    .element(
+      screen.getByRole("button", { name: "Collapse Parent with working child", exact: true }),
+    )
+    .toBeVisible();
+  expect(
+    screen.container.querySelector(
+      `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(demo.environmentId, workingChild.id))}"]`,
+    ),
+  ).not.toBeNull();
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {

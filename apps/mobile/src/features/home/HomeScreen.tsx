@@ -6,8 +6,12 @@ import {
   activeSidebarLineageThreads,
   buildSidebarLineage,
   flattenSidebarLineage,
+  partitionSidebarLineage,
+  sidebarLineageContainsKey,
   type SidebarLineageRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
+import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { threadListInboxReturns } from "../threads/threadListV2";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -560,11 +564,37 @@ export function HomeScreen(props: HomeScreenProps) {
               ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
           )),
     );
+    const isWorkingCheck = workingShelfEnabled ? threadListInboxReturns.isWorking : isThreadWorking;
+    const primaryBase = active.map((item) => item.item.thread);
+    if (grouping === "lineage" && workingShelfEnabled) {
+      const seenPrimaryKeys = new Set(
+        primaryBase.map((thread) => scopedThreadKey(thread.environmentId, thread.id)),
+      );
+      for (const thread of eligibleShells) {
+        if (
+          thread.archivedAt !== null ||
+          thread.settledOverride === "settled" ||
+          thread.pinnedAt != null ||
+          thread.lineage.sideChat ||
+          thread.lineage.workflowStep ||
+          thread.lineage.relationshipToParent === "subagent" ||
+          thread.delegatedFrom != null ||
+          effectiveSnoozed(thread, { now })
+        ) {
+          continue;
+        }
+        const key = scopedThreadKey(thread.environmentId, thread.id);
+        if (!seenPrimaryKeys.has(key) && isWorkingCheck(thread)) {
+          seenPrimaryKeys.add(key);
+          primaryBase.push(thread);
+        }
+      }
+    }
     const members = activeSidebarLineageThreads(
-      active.map((item) => item.item.thread),
+      primaryBase,
       eligibleShells,
       (thread) =>
-        isThreadWorking(thread) ||
+        isWorkingCheck(thread) ||
         thread.hasPendingApprovals ||
         thread.hasPendingUserInput ||
         scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey,
@@ -629,19 +659,80 @@ export function HomeScreen(props: HomeScreenProps) {
         });
       }
     }
+    const collapsedSet = new Set(collapsedKeys);
+    const toGrouped = (
+      rows: readonly SidebarLineageRow<EnvironmentThreadShell>[],
+    ): HomeGroupedItem[] =>
+      rows.map((row) => ({
+        type: "home-group",
+        key: "home-group:" + row.node.key,
+        row,
+        primary: row.node.contextOnly ? undefined : byKey.get(row.node.key),
+        collapsed: collapsedKeys.includes(row.node.key),
+      }));
+    const activeKeys = new Set(active.map((item) => item.key));
+    if (grouping === "lineage" && workingShelfEnabled) {
+      const { activeRoots, workingRoots } = partitionSidebarLineage(forest, {
+        isWorking: threadListInboxReturns.isWorking,
+        observedReturnAt: threadListInboxReturns.returnedAt,
+      });
+      const activeGrouped = toGrouped(
+        flattenSidebarLineage(activeRoots, {
+          collapsed: collapsedSet,
+          showAll: shownGroupKeys,
+          selectedKey: selectedThreadKey,
+        }),
+      );
+      const visibleWorkingRoots = workingShelfExpanded
+        ? workingRoots
+        : workingRoots.filter((root) => sidebarLineageContainsKey(root, selectedThreadKey));
+      const workingGrouped = toGrouped(
+        flattenSidebarLineage(visibleWorkingRoots, {
+          collapsed: collapsedSet,
+          showAll: shownGroupKeys,
+          selectedKey: selectedThreadKey,
+        }),
+      );
+      const workingShelfItems: HomeGroupedItem[] =
+        workingRoots.length > 0
+          ? [
+              {
+                type: "v2-working-shelf",
+                key: "v2-working-shelf",
+                count: workingRoots.length,
+                expanded: workingShelfExpanded,
+                disabled: !shelfPreferencesLoaded,
+              },
+              ...workingGrouped,
+            ]
+          : [];
+      const result: HomeGroupedItem[] = [];
+      let inserted = false;
+      for (const item of threadListV2Items) {
+        if (activeKeys.has(item.key) || item.type === "v2-working-shelf") {
+          if (!inserted) {
+            result.push(...activeGrouped, ...workingShelfItems);
+            inserted = true;
+          }
+          continue;
+        }
+        if (!inserted && (item.type === "v2-snoozed-shelf" || item.type === "v2-settled-shelf")) {
+          result.push(...activeGrouped, ...workingShelfItems);
+          inserted = true;
+        }
+        result.push(item);
+      }
+      if (!inserted) {
+        result.push(...activeGrouped, ...workingShelfItems);
+      }
+      return result;
+    }
     const rows = flattenSidebarLineage(forest, {
-      collapsed: new Set(collapsedKeys),
+      collapsed: collapsedSet,
       showAll: shownGroupKeys,
       selectedKey: selectedThreadKey,
     });
-    const grouped: HomeGroupedItem[] = rows.map((row) => ({
-      type: "home-group",
-      key: "home-group:" + row.node.key,
-      row,
-      primary: row.node.contextOnly ? undefined : byKey.get(row.node.key),
-      collapsed: collapsedKeys.includes(row.node.key),
-    }));
-    const activeKeys = new Set(active.map((item) => item.key));
+    const grouped = toGrouped(rows);
     const result: HomeGroupedItem[] = [];
     let inserted = active.length === 0;
     if (inserted) result.push(...grouped);

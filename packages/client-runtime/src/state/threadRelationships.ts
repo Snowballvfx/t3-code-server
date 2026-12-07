@@ -11,7 +11,9 @@ export {
   activeSidebarLineageThreads,
   buildSidebarLineage,
   flattenSidebarLineage,
+  partitionSidebarLineage,
   sidebarLineageAttention,
+  sidebarLineageContainsKey,
   type SidebarLineageRow,
 } from "./sidebarLineage.ts";
 

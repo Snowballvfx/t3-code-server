@@ -5,6 +5,9 @@ import {
   activeSidebarLineageThreads,
   buildSidebarLineage,
   flattenSidebarLineage,
+  partitionSidebarLineage,
+  sidebarLineageContainsKey,
+  type SidebarLineageRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
 import { SidebarGroupHeader } from "./sidebar/SidebarGroupHeader";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -441,9 +444,7 @@ function useSidebarThreads(input: {
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
   // Folders already separate the work, so boring mode has no Working shelf.
   const workingShelfEnabled =
-    useClientSettings((s) => s.sidebarWorkingShelfEnabled) &&
-    folderGroups === null &&
-    !lineageEnabled;
+    useClientSettings((s) => s.sidebarWorkingShelfEnabled) && folderGroups === null;
   const inboxReturnsVersion = useSyncExternalStore(
     inboxReturns.subscribe,
     inboxReturns.getSnapshot,
@@ -490,7 +491,7 @@ function useSidebarThreads(input: {
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null || lineageEnabled,
+    sortActiveBySend: folderGroups !== null || (lineageEnabled && !workingShelfEnabled),
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -562,14 +563,14 @@ function useSidebarThreads(input: {
   const lineageForest = lineageEnabled
     ? buildSidebarLineage(
         activeSidebarLineageThreads(
-          activeThreads,
+          [...activeThreads, ...workingThreads],
           threads.filter(
             (thread) =>
               scopedProjectKeys === null ||
               scopedProjectKeys.has(thread.environmentId + ":" + thread.projectId),
           ),
           (thread) =>
-            isThreadWorking(thread) ||
+            partition.isWorking(thread) ||
             thread.hasPendingApprovals ||
             thread.hasPendingUserInput ||
             threadShellKey(thread) === routeRowThreadKey,
@@ -578,15 +579,40 @@ function useSidebarThreads(input: {
         sidebarLineageAttention,
       )
     : [];
+  const { activeRoots: activeLineageRoots, workingRoots: workingLineageRoots } =
+    lineageEnabled && workingShelfEnabled
+      ? partitionSidebarLineage(lineageForest, {
+          isWorking: partition.isWorking,
+          observedReturnAt: partition.inboxReturnAt,
+        })
+      : { activeRoots: lineageForest, workingRoots: [] };
+  const collapsedLineageSet = new Set(collapsedLineage);
   const lineageRows = lineageEnabled
-    ? flattenSidebarLineage(lineageForest, {
-        collapsed: new Set(collapsedLineage),
+    ? flattenSidebarLineage(activeLineageRoots, {
+        collapsed: collapsedLineageSet,
         showAll: lineageShowAll,
         selectedKey: routeRowThreadKey,
       })
     : null;
+  const visibleWorkingLineageRoots = workingShelfExpanded
+    ? workingLineageRoots
+    : workingLineageRoots.filter((root) => sidebarLineageContainsKey(root, routeRowThreadKey));
+  const workingLineageRows =
+    lineageEnabled && workingShelfEnabled
+      ? flattenSidebarLineage(visibleWorkingLineageRoots, {
+          collapsed: collapsedLineageSet,
+          showAll: lineageShowAll,
+          selectedKey: routeRowThreadKey,
+        })
+      : null;
+  const workingShelfCount =
+    workingLineageRows !== null ? workingLineageRoots.length : workingThreads.length;
   const visibleLineageThreads =
     lineageRows?.flatMap((row) =>
+      !row.node.contextOnly && row.node.thread ? [row.node.thread] : [],
+    ) ?? [];
+  const visibleWorkingLineageThreads =
+    workingLineageRows?.flatMap((row) =>
       !row.node.contextOnly && row.node.thread ? [row.node.thread] : [],
     ) ?? [];
   const orderedThreads = [
@@ -596,7 +622,7 @@ function useSidebarThreads(input: {
       : projectFolders === null
         ? activeThreads
         : projectFolders.flatMap((folder) => folder.threads)),
-    ...visibleWorkingThreads,
+    ...(workingLineageRows !== null ? visibleWorkingLineageThreads : visibleWorkingThreads),
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
@@ -609,6 +635,23 @@ function useSidebarThreads(input: {
     [settledThreads, "settled"],
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
+  }
+  if (workingLineageRows !== null) {
+    const assignLineageSection = (
+      roots: typeof activeLineageRoots,
+      section: "active" | "working",
+    ) => {
+      const stack = [...roots];
+      while (stack.length > 0) {
+        const node = stack.pop()!;
+        if (!node.contextOnly && node.thread !== null) {
+          sectionByThreadKey.set(node.key, section);
+        }
+        stack.push(...node.children);
+      }
+    };
+    assignLineageSection(activeLineageRoots, "active");
+    assignLineageSection(workingLineageRoots, "working");
   }
   return {
     ...partition,
@@ -647,8 +690,10 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
     lineageRows,
+    workingLineageRows,
+    workingShelfCount,
     lineageShowAll,
-    collapsedLineage: new Set(collapsedLineage),
+    collapsedLineage: collapsedLineageSet,
     toggleLineage: (key: string) =>
       setCollapsedLineage((current) =>
         current.includes(key) ? current.filter((value) => value !== key) : [...current, key],
@@ -770,6 +815,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     visibleThreads: partition.visibleThreads,
+    isWorking: inboxObservation.isWorking,
+    inboxReturnAt: inboxObservation.returnedAt,
     snoozeNow: preciseNow,
   };
 }
@@ -1420,7 +1467,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draggableThreadKeys,
     activeReorderableThreadKeys,
     activeThreads,
-    workingThreads,
     snoozedThreads,
     settledThreads,
     snoozeNow,
@@ -1438,6 +1484,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     lineageRows,
+    workingLineageRows,
+    workingShelfCount,
     collapsedLineage,
     lineageShowAll,
     toggleLineage,
@@ -2160,9 +2208,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (
       !hasProjectFolders &&
       (lineageRows === null || lineageRows.length === 0) &&
+      (workingLineageRows === null || workingShelfCount === 0) &&
       pinnedThreads.length +
         activeThreads.length +
-        workingThreads.length +
+        workingShelfCount +
         snoozedThreads.length +
         settledCount ===
         0
@@ -2176,9 +2225,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const activeRows = rowsOf(activeThreads, "active");
     items.push({ kind: "marker", marker: "active-placeholder" });
     items.push(...activeRows);
-    if (workingThreads.length > 0) {
+    if (workingShelfCount > 0) {
       items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
+      if (workingLineageRows === null) {
+        items.push(...rowsOf(visibleWorkingThreads, "working"));
+      }
     }
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
@@ -3653,9 +3704,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length +
             activeThreads.length +
-            workingThreads.length +
+            workingShelfCount +
             snoozedThreads.length ===
             0 &&
+          (lineageRows === null || lineageRows.length === 0) &&
           (settledCount === 0 || scopedProjectGroups.length > 0) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
@@ -3853,6 +3905,128 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onDraftContextMenu={handleDraftContextMenu}
                       />,
                     ];
+                    const renderLineageRows = (
+                      rows: readonly SidebarLineageRow<EnvironmentThreadShell>[],
+                      section: "active" | "working",
+                    ) => {
+                      const contextKeys = new Set(
+                        rows.filter((row) => row.node.contextOnly).map((row) => row.node.key),
+                      );
+                      for (const row of rows) {
+                        const { node } = row;
+                        const thread = node.thread;
+                        const groupRowId = node.contextOnly
+                          ? "lineage-context:" + node.key
+                          : node.key;
+                        const parentRowId =
+                          row.parentKey === null
+                            ? undefined
+                            : contextKeys.has(row.parentKey)
+                              ? "lineage-context:" + row.parentKey
+                              : row.parentKey;
+                        if (
+                          node.children.length > 0 ||
+                          node.contextOnly ||
+                          thread?.mayHaveLineageChildren
+                        ) {
+                          items.push(
+                            <li
+                              key={groupRowId}
+                              className="list-none"
+                              style={{ paddingInlineStart: Math.min(row.depth, 4) * 12 }}
+                            >
+                              <ul className="m-0 list-none p-0">
+                                <SidebarGroupHeader
+                                  rowId={groupRowId}
+                                  parentRowId={parentRowId}
+                                  label={thread?.title ?? gt`Parent unavailable`}
+                                  collapsed={collapsedLineage.has(node.key)}
+                                  count={node.descendantCount}
+                                  countIsLowerBound={thread?.mayHaveLineageChildren === true}
+                                  indicator={
+                                    node.attention > 0 ? (
+                                      <span
+                                        role="img"
+                                        aria-label={
+                                          node.attention === 4
+                                            ? gt`Needs you`
+                                            : node.attention === 3
+                                              ? gt`Failed`
+                                              : node.attention === 2
+                                                ? gt`Unread completion`
+                                                : gt`Working`
+                                        }
+                                        className={
+                                          node.attention === 4
+                                            ? "size-1.5 shrink-0 rounded-full bg-warning"
+                                            : node.attention === 3
+                                              ? "size-1.5 shrink-0 rounded-full bg-error"
+                                              : node.attention === 2
+                                                ? "size-1.5 shrink-0 rounded-full bg-success"
+                                                : "size-1.5 shrink-0 rounded-full bg-info"
+                                        }
+                                      />
+                                    ) : null
+                                  }
+                                  contextOnly={node.contextOnly}
+                                  selected={!node.contextOnly && routeRowThreadKey === node.key}
+                                  onToggle={() => toggleLineage(node.key)}
+                                  onOpen={thread ? () => navigateToThread(node.ref) : undefined}
+                                  onContextMenu={
+                                    thread && !node.contextOnly
+                                      ? (position, source) =>
+                                          handleThreadContextMenu(node.ref, position, source)
+                                      : undefined
+                                  }
+                                />
+                              </ul>
+                            </li>,
+                          );
+                        } else if (thread) {
+                          items.push(
+                            <li
+                              key={node.key}
+                              className="list-none"
+                              style={{ paddingInlineStart: Math.min(row.depth, 4) * 12 }}
+                            >
+                              <ul className="m-0 list-none p-0">
+                                {renderThreadRow(thread, section, parentRowId)}
+                              </ul>
+                            </li>,
+                          );
+                        }
+                        if (thread?.mayHaveLineageChildren && !collapsedLineage.has(node.key))
+                          items.push(
+                            <SidebarLineageChildren
+                              key={"lineage-load:" + node.key}
+                              threadRef={node.ref}
+                              canLoadMore={row.hiddenCount === 0}
+                            />,
+                          );
+                        if (
+                          (row.hiddenCount > 0 ||
+                            (lineageShowAll.has(node.key) &&
+                              node.children.length > FOLDER_PREVIEW_COUNT)) &&
+                          !collapsedLineage.has(node.key)
+                        ) {
+                          items.push(
+                            <li key={"lineage-more:" + node.key} className="list-none">
+                              <button
+                                type="button"
+                                data-sidebar-row={"lineage-more:" + node.key}
+                                data-sidebar-parent={groupRowId}
+                                className={REVEAL_ROW_CLASS_NAME}
+                                onClick={() => showLineageChildren(node.key)}
+                              >
+                                {row.hiddenCount === 0
+                                  ? gt`Show less`
+                                  : gt`Show ${{ count: row.hiddenCount }} more`}
+                              </button>
+                            </li>,
+                          );
+                        }
+                      }
+                    };
                     for (const item of sidebarListItems) {
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
@@ -3861,129 +4035,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           item.section === "active"
                         )
                           continue;
+                        if (workingLineageRows !== null && item.section === "working") continue;
                         items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
                       if (lineageRows !== null && item.marker === "active-placeholder") {
-                        const contextKeys = new Set(
-                          lineageRows
-                            .filter((row) => row.node.contextOnly)
-                            .map((row) => row.node.key),
-                        );
-                        for (const row of lineageRows) {
-                          const { node } = row;
-                          const thread = node.thread;
-                          const groupRowId = node.contextOnly
-                            ? "lineage-context:" + node.key
-                            : node.key;
-                          const parentRowId =
-                            row.parentKey === null
-                              ? undefined
-                              : contextKeys.has(row.parentKey)
-                                ? "lineage-context:" + row.parentKey
-                                : row.parentKey;
-                          if (
-                            node.children.length > 0 ||
-                            node.contextOnly ||
-                            thread?.mayHaveLineageChildren
-                          ) {
-                            items.push(
-                              <li
-                                key={groupRowId}
-                                className="list-none"
-                                style={{ paddingInlineStart: Math.min(row.depth, 4) * 12 }}
-                              >
-                                <ul className="m-0 list-none p-0">
-                                  <SidebarGroupHeader
-                                    rowId={groupRowId}
-                                    parentRowId={parentRowId}
-                                    label={thread?.title ?? gt`Parent unavailable`}
-                                    collapsed={collapsedLineage.has(node.key)}
-                                    count={node.descendantCount}
-                                    countIsLowerBound={thread?.mayHaveLineageChildren === true}
-                                    indicator={
-                                      node.attention > 0 ? (
-                                        <span
-                                          role="img"
-                                          aria-label={
-                                            node.attention === 4
-                                              ? gt`Needs you`
-                                              : node.attention === 3
-                                                ? gt`Failed`
-                                                : node.attention === 2
-                                                  ? gt`Unread completion`
-                                                  : gt`Working`
-                                          }
-                                          className={
-                                            node.attention === 4
-                                              ? "size-1.5 shrink-0 rounded-full bg-warning"
-                                              : node.attention === 3
-                                                ? "size-1.5 shrink-0 rounded-full bg-error"
-                                                : node.attention === 2
-                                                  ? "size-1.5 shrink-0 rounded-full bg-success"
-                                                  : "size-1.5 shrink-0 rounded-full bg-info"
-                                          }
-                                        />
-                                      ) : null
-                                    }
-                                    contextOnly={node.contextOnly}
-                                    selected={!node.contextOnly && routeRowThreadKey === node.key}
-                                    onToggle={() => toggleLineage(node.key)}
-                                    onOpen={thread ? () => navigateToThread(node.ref) : undefined}
-                                    onContextMenu={
-                                      thread && !node.contextOnly
-                                        ? (position, source) =>
-                                            handleThreadContextMenu(node.ref, position, source)
-                                        : undefined
-                                    }
-                                  />
-                                </ul>
-                              </li>,
-                            );
-                          } else if (thread) {
-                            items.push(
-                              <li
-                                key={node.key}
-                                className="list-none"
-                                style={{ paddingInlineStart: Math.min(row.depth, 4) * 12 }}
-                              >
-                                <ul className="m-0 list-none p-0">
-                                  {renderThreadRow(thread, "active", parentRowId)}
-                                </ul>
-                              </li>,
-                            );
-                          }
-                          if (thread?.mayHaveLineageChildren && !collapsedLineage.has(node.key))
-                            items.push(
-                              <SidebarLineageChildren
-                                key={"lineage-load:" + node.key}
-                                threadRef={node.ref}
-                                canLoadMore={row.hiddenCount === 0}
-                              />,
-                            );
-                          if (
-                            (row.hiddenCount > 0 ||
-                              (lineageShowAll.has(node.key) &&
-                                node.children.length > FOLDER_PREVIEW_COUNT)) &&
-                            !collapsedLineage.has(node.key)
-                          ) {
-                            items.push(
-                              <li key={"lineage-more:" + node.key} className="list-none">
-                                <button
-                                  type="button"
-                                  data-sidebar-row={"lineage-more:" + node.key}
-                                  data-sidebar-parent={groupRowId}
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                  onClick={() => showLineageChildren(node.key)}
-                                >
-                                  {row.hiddenCount === 0
-                                    ? gt`Show less`
-                                    : gt`Show ${{ count: row.hiddenCount }} more`}
-                                </button>
-                              </li>,
-                            );
-                          }
-                        }
+                        renderLineageRows(lineageRows, "active");
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -4087,20 +4144,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="working-header"
                               className="mt-auto"
                               label={gt({ context: "sidebar section" })`Working`}
-                              count={workingThreads.length}
+                              count={workingShelfCount}
                               toggle={{
                                 expanded: workingShelfExpanded,
                                 onToggle: toggleWorkingShelf,
                               }}
                             />,
                           );
+                          if (workingLineageRows !== null) {
+                            renderLineageRows(workingLineageRows, "working");
+                          }
                           break;
                         case "snoozed-header":
                           items.push(
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
-                              className={cn(workingThreads.length === 0 && "mt-auto")}
+                              className={cn(workingShelfCount === 0 && "mt-auto")}
                               label={gt({ context: "sidebar section" })`Snoozed`}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4116,7 +4176,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="settled-shelf-header"
                               marker="settled-header"
                               className={cn(
-                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                                workingShelfCount + snoozedThreads.length === 0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}

@@ -48,7 +48,7 @@ While enabled, Active is sorted by most recent return (manual reordering is paus
 
 Choose **Settings → Labs → Sidebar grouping** on web/desktop, or **Settings → General → Sidebar grouping** on mobile. **Group by project** puts active threads in project folders. **Group by lineage** nests threads beneath the thread that dispatched or forked them. Open a parent by its title; use its chevron to expand its children. The choice applies to this device.
 
-Pinned threads stay above; Snoozed and Settled stay below. An active child stays reachable when its parent is settled or outside the current project filter: an ancestor header supplies context without moving the parent. Grouped modes disable the Working section and manual reordering. On web/desktop, dragging a thread onto the composer still works.
+Pinned threads stay above; Snoozed and Settled stay below. An active child stays reachable when its parent is settled or outside the current project filter: an ancestor header supplies context without moving the parent. **Group by project** disables the Working section; **Group by lineage** keeps the Working section and buckets each lineage as a unit (if any thread in the lineage is working, the whole lineage stays in Working, and once all descendants finish the lineage bumps to the top of Active). Grouped modes disable manual reordering. On web/desktop, dragging a thread onto the composer still works.
 
 Large groups preview a few children. Use **Show more** and **Load more child threads** to see additional children; opening a thread reveals its path even when its group is collapsed. A count ending in **+** is a lower bound from the children currently loaded. Side chats and workflow steps keep their dedicated views.
 
