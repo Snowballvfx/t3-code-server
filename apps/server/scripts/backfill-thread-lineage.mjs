@@ -79,7 +79,7 @@ export function planLineageBackfill(db, environmentId) {
     const tool = item.toolName;
     if (
       typeof tool !== "string" ||
-      !/^(?:mcp__t3_code__|t3-code\.|t3_code\.)?(?:t3_thread_launch|create_threads)$/.test(tool)
+      !/^(?:mcp__t3[-_]code__|t3-code\.|t3_code\.)?(?:t3_thread_launch|create_threads)$/.test(tool)
     )
       continue;
     const input = parse(item.input);

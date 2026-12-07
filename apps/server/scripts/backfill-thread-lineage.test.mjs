@@ -51,7 +51,7 @@ NodeTest.test(
   "dry run is read-only; apply appends a replayable event, preserves activity, and is idempotent",
   () => {
     const { db, call } = fixture();
-    call("parent", "child");
+    call("parent", "child", { toolName: "mcp__t3-code__t3_thread_launch" });
     NodeAssert.equal(backfillLineage(db, "local").recovered, 1);
     NodeAssert.equal(db.prepare("SELECT count(*) n FROM orchestration_events").get().n, 0);
     NodeAssert.equal(backfillLineage(db, "local", true).recovered, 1);
