@@ -59,13 +59,21 @@ jobs:
           filter: blob:none
       - uses: ./.github/actions/setup-ci-deps
       - name: Check fork release orchestration
-        run: node --test downstream/release.test.mjs downstream/brand.test.mjs
-      - name: Verify lifecycle, updater and compatibility behavior
+        run: >-
+          node --test
+          downstream/release.test.mjs
+          downstream/brand.test.mjs
+          apps/server/scripts/backfill-thread-lineage.test.mjs
+          .github/scripts/workflow-credentials.test.cjs
+      - name: Verify lifecycle, updater, lineage, and compatibility behavior
         run: >-
           vp test run
           packages/contracts/src/settings.test.ts
+          packages/client-runtime/src/state/sidebarLineage.test.ts
           packages/shared/src/orchestrationV2PendingBackgroundWork.test.ts
           packages/shared/src/cliRelease.test.ts
+          apps/web/src/versionSkew.test.ts
+          apps/web/src/components/sidebar/updateEverything.logic.test.ts
           apps/server/src/pullRequest/PullRequestWatchService.test.ts
           apps/server/src/orchestration-v2/runtimeLayer.test.ts
           apps/server/src/mcp/toolkits/environment/handlers.test.ts
@@ -74,10 +82,13 @@ jobs:
           apps/server/src/cli/update.test.ts
           apps/server/src/cloud/serviceProtocol.test.ts
           apps/server/src/cloud/pinnedRuntime.test.ts
-      - name: Check changed source
-        env:
-          CHECK_BASE: ${{ needs.prepare.outputs.checkBase }}
-        run: vp run check:changed "$CHECK_BASE" --concurrency 1
+      - name: Verify formatting, lint, knip, i18n, and typecheck
+        run: |
+          vp fmt --check
+          vp lint
+          vp run knip:check
+          vp run i18n:check
+          vp run typecheck
 
   windows:
     needs: [prepare, quality]
