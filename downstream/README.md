@@ -1,9 +1,10 @@
 # T3 Code Server
 
-An unofficial organization server fork of pingdotgg/t3code. The official desktop client keeps its
-official update channel. The fork server runs as a separate native service with a separate
-data directory and updates from this repository's releases. It does not modify the installed
-desktop application's files.
+An unofficial organization fork of pingdotgg/t3code. Releases publish both the standalone Windows
+x64 server archive (`t3-<version>-win32-x64.zip`) and the Windows x64 Electron desktop installer
+(`T3-Code-<version>-x64.exe`, `.blockmap`, and `latest.yml`) with its desktop update feed pointed
+at this repository (`Snowballvfx/t3-code-server`). Standalone server installs still default to a
+separate data directory (`.t3-server`) and port (`3774`) so they can run alongside a desktop app.
 
 The app enforces CI-only watch completion by default. `allowPullRequestWatchUntilMerge` can be
 enabled in server preferences for an operator who wants the original merge-hold behavior.
