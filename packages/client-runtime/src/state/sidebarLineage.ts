@@ -7,6 +7,7 @@ import type {
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadWorking } from "./threadInbox.ts";
+import { toSortableTimestamp } from "./threadSort.ts";
 
 export function sidebarLineageAttention(thread: EnvironmentThreadShell): number {
   if (
@@ -265,4 +266,116 @@ export function flattenSidebarLineage<T>(
       stack.push({ node, parentKey: row.node.key, depth: row.depth + 1 });
   }
   return rows;
+}
+
+export type SidebarLineagePartitionThread = Pick<
+  EnvironmentThreadShell,
+  "id" | "environmentId" | "createdAt" | "unsettledAt" | "latestRun" | "latestUserAuthoredMessageAt"
+>;
+
+export function isSidebarLineageWorking<T>(
+  root: SidebarLineageNode<T>,
+  isWorking: (thread: T) => boolean,
+): boolean {
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (!node.contextOnly && node.thread !== null && isWorking(node.thread)) {
+      return true;
+    }
+    stack.push(...node.children);
+  }
+  return false;
+}
+
+export function sidebarLineageContainsKey<T>(
+  root: SidebarLineageNode<T>,
+  key: string | null,
+): boolean {
+  if (key === null) return false;
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.key === key) return true;
+    stack.push(...node.children);
+  }
+  return false;
+}
+
+function compareLineageRoots<T>(
+  left: SidebarLineageNode<T>,
+  right: SidebarLineageNode<T>,
+  timestamps: ReadonlyMap<SidebarLineageNode<T>, number>,
+): number {
+  return (
+    (timestamps.get(right) ?? 0) - (timestamps.get(left) ?? 0) ||
+    left.ref.threadId.localeCompare(right.ref.threadId) ||
+    left.ref.environmentId.localeCompare(right.ref.environmentId)
+  );
+}
+
+/**
+ * Buckets lineage roots into Active (all primary nodes done) vs Working (at least one primary
+ * node working). Active lineages are ordered by newest completion/return timestamp across the
+ * entire subtree so finishing the last child/subagent bumps the parent lineage to the top.
+ */
+export function partitionSidebarLineage<T extends SidebarLineagePartitionThread>(
+  roots: readonly SidebarLineageNode<T>[],
+  options: {
+    readonly isWorking: (thread: T) => boolean;
+    readonly observedReturnAt?: (thread: T) => number | undefined;
+  },
+): {
+  readonly activeRoots: SidebarLineageNode<T>[];
+  readonly workingRoots: SidebarLineageNode<T>[];
+} {
+  const activeRoots: SidebarLineageNode<T>[] = [];
+  const workingRoots: SidebarLineageNode<T>[] = [];
+  const returnTimestamps = new Map<SidebarLineageNode<T>, number>();
+  const sendTimestamps = new Map<SidebarLineageNode<T>, number>();
+
+  for (const root of roots) {
+    let working = false;
+    let returnAt = 0;
+    let sendAt = 0;
+    const stack = [root];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (!node.contextOnly && node.thread !== null) {
+        const thread = node.thread;
+        if (!working && options.isWorking(thread)) {
+          working = true;
+        }
+        returnAt = Math.max(
+          returnAt,
+          toSortableTimestamp(thread.createdAt) ?? 0,
+          toSortableTimestamp(thread.unsettledAt ?? undefined) ?? 0,
+          toSortableTimestamp(thread.latestRun?.requestedAt ?? undefined) ?? 0,
+          toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0,
+          options.observedReturnAt?.(thread) ?? 0,
+        );
+        sendAt = Math.max(
+          sendAt,
+          toSortableTimestamp(thread.createdAt) ?? 0,
+          toSortableTimestamp(
+            (thread.latestUserAuthoredMessageAt === undefined
+              ? thread.latestRun?.requestedAt
+              : thread.latestUserAuthoredMessageAt) ?? undefined,
+          ) ?? 0,
+        );
+      }
+      stack.push(...node.children);
+    }
+    if (working) {
+      sendTimestamps.set(root, sendAt);
+      workingRoots.push(root);
+    } else {
+      returnTimestamps.set(root, returnAt);
+      activeRoots.push(root);
+    }
+  }
+
+  activeRoots.sort((left, right) => compareLineageRoots(left, right, returnTimestamps));
+  workingRoots.sort((left, right) => compareLineageRoots(left, right, sendTimestamps));
+  return { activeRoots, workingRoots };
 }

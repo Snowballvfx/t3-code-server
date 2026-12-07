@@ -5,6 +5,10 @@ import {
   buildSidebarLineage,
   activeSidebarLineageThreads,
   flattenSidebarLineage,
+  isSidebarLineageWorking,
+  partitionSidebarLineage,
+  sidebarLineageContainsKey,
+  type SidebarLineagePartitionThread,
   type SidebarLineageThread,
 } from "./sidebarLineage.ts";
 
@@ -161,5 +165,107 @@ describe("sidebar lineage", () => {
     const rows = flatten(buildSidebarLineage(deep.toReversed(), deep));
     expect(rows).toHaveLength(10_000);
     expect(rows.at(-1)?.depth).toBe(9_999);
+  });
+
+  it("buckets a lineage under working if any descendant is working, and bumps finished lineages to the top", () => {
+    type Partitionable = SidebarLineageThread &
+      SidebarLineagePartitionThread & { readonly working: boolean };
+    const make = (
+      id: string,
+      opts: {
+        parent?: string;
+        working?: boolean;
+        createdAt?: string;
+        completedAt?: string | null;
+        requestedAt?: string;
+        settledOverride?: "settled" | null;
+      } = {},
+    ): Partitionable => ({
+      ...thread(id, opts.parent),
+      createdAt: opts.createdAt ?? "2026-01-01T00:00:00.000Z",
+      unsettledAt: null,
+      latestRun:
+        opts.completedAt !== undefined || opts.requestedAt !== undefined
+          ? {
+              runId: "run-1" as never,
+              status: opts.working ? "running" : "completed",
+              requestedAt: opts.requestedAt ?? opts.createdAt ?? "2026-01-01T00:00:00.000Z",
+              startedAt: null,
+              completedAt: opts.completedAt ?? null,
+              assistantMessageId: null,
+            }
+          : null,
+      latestUserAuthoredMessageAt: opts.requestedAt ?? opts.createdAt ?? "2026-01-01T00:00:00.000Z",
+      settledOverride: opts.settledOverride ?? null,
+      working: opts.working === true,
+    });
+
+    // Lineage A: parent done, grandchild still working -> entire lineage in Working
+    const parentA = make("parent-a", { createdAt: "2026-01-01T01:00:00.000Z" });
+    const childA = make("child-a", { parent: "parent-a", createdAt: "2026-01-01T01:05:00.000Z" });
+    const grandchildA = make("grandchild-a", {
+      parent: "child-a",
+      working: true,
+      createdAt: "2026-01-01T01:10:00.000Z",
+    });
+
+    // Lineage B: parent finished earlier, but its child finished most recently -> bumped to top of Active
+    const parentB = make("parent-b", {
+      createdAt: "2026-01-01T00:10:00.000Z",
+      completedAt: "2026-01-01T00:20:00.000Z",
+    });
+    const childB = make("child-b", {
+      parent: "parent-b",
+      createdAt: "2026-01-01T00:15:00.000Z",
+      completedAt: "2026-01-01T03:00:00.000Z",
+    });
+
+    // Lineage C: standalone finished thread newer than parentB but older than childB
+    const standaloneC = make("standalone-c", {
+      createdAt: "2026-01-01T02:00:00.000Z",
+      completedAt: "2026-01-01T02:00:00.000Z",
+    });
+
+    // Lineage D: context-only working ancestor (e.g. pinned parent) with done child -> child stays in Active
+    const pinnedParentD = make("pinned-d", {
+      working: true,
+      createdAt: "2026-01-01T05:00:00.000Z",
+    });
+    const childD = make("child-d", {
+      parent: "pinned-d",
+      createdAt: "2026-01-01T00:30:00.000Z",
+      completedAt: "2026-01-01T00:30:00.000Z",
+    });
+
+    const primary = [parentA, childA, grandchildA, parentB, childB, standaloneC, childD];
+    const shells = [...primary, pinnedParentD];
+    const forest = buildSidebarLineage(primary, shells);
+
+    const { activeRoots, workingRoots } = partitionSidebarLineage(forest, {
+      isWorking: (entry) => entry.working,
+    });
+
+    expect(workingRoots.map((root) => root.ref.threadId)).toEqual(["parent-a"]);
+    expect(activeRoots.map((root) => root.ref.threadId)).toEqual([
+      "parent-b",
+      "standalone-c",
+      "pinned-d",
+    ]);
+    expect(isSidebarLineageWorking(workingRoots[0]!, (entry) => entry.working)).toBe(true);
+    expect(isSidebarLineageWorking(activeRoots[2]!, (entry) => entry.working)).toBe(false);
+    expect(sidebarLineageContainsKey(workingRoots[0]!, key("grandchild-a"))).toBe(true);
+    expect(sidebarLineageContainsKey(workingRoots[0]!, key("standalone-c"))).toBe(false);
+
+    // Observed return timestamp (e.g. from inbox return grace expiry) bumps a lineage to the top
+    const withObservedReturn = partitionSidebarLineage(forest, {
+      isWorking: (entry) => entry.working,
+      observedReturnAt: (entry) =>
+        entry.id === standaloneC.id ? Date.parse("2026-01-01T06:00:00.000Z") : undefined,
+    });
+    expect(withObservedReturn.activeRoots.map((root) => root.ref.threadId)).toEqual([
+      "standalone-c",
+      "parent-b",
+      "pinned-d",
+    ]);
   });
 });
