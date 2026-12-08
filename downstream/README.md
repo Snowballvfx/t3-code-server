@@ -49,11 +49,30 @@ automatic syncs admit stable release tags only. Every artifact records the full 
 Migrating the existing environment requires a coherent SQLite backup with its
 WAL, secrets and attachment references while its owner is stopped. Never copy a live database with
 ordinary file copy, run two servers against the same directory, or overwrite the existing profile.
-Keep the official desktop profile and the fork server profile separate, pair through the
-supported connection flow, verify the existing thread/project identities and provider credentials,
-and retain the original profile for rollback. A desktop update can then replace only official
-desktop files; it cannot replace the separate fork server runtime or feed configuration.
+For the standalone server, keep the official desktop profile and the fork server profile separate,
+pair through the supported connection flow, verify the existing thread/project identities and
+provider credentials, and retain the original profile for rollback. A desktop update can then
+replace only official desktop files; it cannot replace the separate fork server runtime or feed
+configuration. The fork desktop installer (`T3-Code-<version>-x64.exe`), by contrast, replaces the
+desktop app in place and uses the standard desktop profile (`%USERPROFILE%\.t3\userdata`), so back
+up that profile while T3 Code is stopped before installing or upgrading.
 
 New desktop and server versions must pass a client/server compatibility smoke test before cutover.
 A successful server build alone does not prove pairing, browser tools, provider sessions or an
 upgrade from a previous personal release. These are installation acceptance gates, not waived by CI.
+
+## Thread lineage backfill
+
+To preview historical thread-lineage recovery in PowerShell (dry run):
+
+```powershell
+$d = "$env:USERPROFILE\.t3\userdata"
+node apps/server/scripts/backfill-thread-lineage.mjs --database "$d\statev2.sqlite" --environment (Get-Content "$d\environment-id" -Raw).Trim()
+```
+
+To apply the backfill, quit T3 Code, back up `$d`, and pass `--apply --offline`:
+
+```powershell
+$d = "$env:USERPROFILE\.t3\userdata"
+node apps/server/scripts/backfill-thread-lineage.mjs --database "$d\statev2.sqlite" --environment (Get-Content "$d\environment-id" -Raw).Trim() --apply --offline
+```

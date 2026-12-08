@@ -40,13 +40,32 @@ gh workflow run personal-server.yml --repo Snowballvfx/t3-code-server -f force=t
 
 ## Installation and existing data
 
-Run the native server under its own data directory and pair the official desktop client through
-its supported environment connection flow. Keep the official desktop profile separate. Existing
-data needs a coordinated cutover with a coherent backup, verification of thread and project
-identities, and an intact rollback profile. See the [cutover acceptance gates](downstream/README.md#first-cutover).
+For the standalone server, run it under its own data directory and pair the official desktop client
+through its supported environment connection flow, keeping the official desktop profile separate.
+The fork desktop installer (`T3-Code-<version>-x64.exe`), by contrast, replaces the desktop app in
+place and uses the standard desktop profile (`%USERPROFILE%\.t3\userdata`), so back up that profile
+while T3 Code is stopped before installing or upgrading. Existing data needs a coordinated cutover
+with a coherent backup, verification of thread and project identities, and an intact rollback
+profile. See the [cutover acceptance gates](downstream/README.md#first-cutover).
 
-Windows x64 stable server builds are the initial supported channel. Official desktop, mobile,
-nightly, and other server platform releases remain outside this fork's distribution.
+### Thread lineage backfill
+
+To preview historical thread-lineage recovery in PowerShell (dry run):
+
+```powershell
+$d = "$env:USERPROFILE\.t3\userdata"
+node apps/server/scripts/backfill-thread-lineage.mjs --database "$d\statev2.sqlite" --environment (Get-Content "$d\environment-id" -Raw).Trim()
+```
+
+To apply the backfill, quit T3 Code, back up `$d`, and pass `--apply --offline`:
+
+```powershell
+$d = "$env:USERPROFILE\.t3\userdata"
+node apps/server/scripts/backfill-thread-lineage.mjs --database "$d\statev2.sqlite" --environment (Get-Content "$d\environment-id" -Raw).Trim() --apply --offline
+```
+
+Windows x64 stable server builds and desktop installers are the supported channels. Official
+desktop, mobile, nightly, and other server platform releases remain outside this fork's distribution.
 
 ## Attribution
 
