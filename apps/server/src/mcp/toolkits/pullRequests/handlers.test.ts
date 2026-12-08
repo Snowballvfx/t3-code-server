@@ -48,7 +48,11 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
-import { PullRequestsToolkit } from "./tools.ts";
+import {
+  CHECKS_ALREADY_PASSED_WATCH_NEXT,
+  PullRequestsToolkit,
+  UNTIL_MERGE_DISABLED_WATCH_NEXT,
+} from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -160,6 +164,7 @@ interface HarnessOptions {
     PullRequestOperationError
   >;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
+  readonly watch?: Partial<PullRequestWatchService.PullRequestWatchService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
 }
@@ -186,7 +191,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)(options.watch ?? {}),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
@@ -1632,6 +1637,75 @@ describe("source control tools", () => {
         .call("pull_request_update", { requestReviewers: ["nobody"] })
         .pipe(Effect.flip);
       expect(unknown.message).toContain("No reviewer named nobody");
+    }),
+  );
+
+  it.effect("surfaces effective until and explains when until=merged is capped at checks", () =>
+    Effect.gen(function* () {
+      const target = {
+        host: "github.com",
+        repository: "t3tools/t3code",
+        number: 42,
+        url: "https://github.com/t3tools/t3code/pull/42",
+      };
+      const capped = yield* makeHarness({
+        watch: {
+          setWatching: () =>
+            Effect.succeed({
+              ...target,
+              watching: true,
+              wasWatching: false,
+              until: "checks" as const,
+              checksState: "pending" as const,
+            }),
+        },
+      });
+      expect(
+        yield* capped.call("watch_pull_request", { url: target.url, until: "merged" }),
+      ).toMatchObject({
+        watching: true,
+        until: "checks",
+        next: UNTIL_MERGE_DISABLED_WATCH_NEXT,
+      });
+
+      const cappedPassing = yield* makeHarness({
+        watch: {
+          setWatching: () =>
+            Effect.succeed({
+              ...target,
+              watching: true,
+              wasWatching: false,
+              until: "checks" as const,
+              checksState: "passing" as const,
+            }),
+        },
+      });
+      expect(
+        yield* cappedPassing.call("watch_pull_request", { url: target.url, until: "merged" }),
+      ).toMatchObject({
+        watching: true,
+        until: "checks",
+        next: `${CHECKS_ALREADY_PASSED_WATCH_NEXT} ${UNTIL_MERGE_DISABLED_WATCH_NEXT}`,
+      });
+
+      const allowed = yield* makeHarness({
+        watch: {
+          setWatching: () =>
+            Effect.succeed({
+              ...target,
+              watching: true,
+              wasWatching: false,
+              until: "merged" as const,
+              checksState: "pending" as const,
+            }),
+        },
+      });
+      const allowedResult = yield* allowed.call("watch_pull_request", {
+        url: target.url,
+        until: "merged",
+      });
+      expect(allowedResult).toMatchObject({ watching: true, until: "merged" });
+      expect(allowedResult.next).toBeUndefined();
     }),
   );
 });

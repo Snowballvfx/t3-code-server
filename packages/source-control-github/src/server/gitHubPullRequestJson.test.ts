@@ -1185,6 +1185,7 @@ describe("repository references", () => {
 describe("pull request watch fingerprints", () => {
   it("moves status with checks and queue removals, and remarks with comments, not across", () => {
     const pullRequest = (input: {
+      readonly mergeStateStatus?: "CLEAN" | "BEHIND" | "BLOCKED" | "DIRTY";
       readonly running: number;
       readonly failed: number;
       readonly commentEditedAt: string | null;
@@ -1194,6 +1195,7 @@ describe("pull request watch fingerprints", () => {
     }) => ({
       state: "OPEN",
       mergeable: "MERGEABLE",
+      mergeStateStatus: input.mergeStateStatus ?? "CLEAN",
       headRefOid: "abc123",
       comments: { totalCount: 1, nodes: [{ lastEditedAt: input.commentEditedAt }] },
       reviews: { totalCount: input.reviews, nodes: [] },
@@ -1230,11 +1232,14 @@ describe("pull request watch fingerprints", () => {
     };
     const before = fingerprint(base);
     const checkFinished = fingerprint({ ...base, running: 1, failed: 1 });
+    const behindBase = fingerprint({ ...base, mergeStateStatus: "BEHIND" });
     const summaryEdited = fingerprint({ ...base, commentEditedAt: "2026-10-05T23:47:43Z" });
     const replied = fingerprint({ ...base, reviews: 2 });
 
     expect(checkFinished.status).not.toBe(before.status);
     expect(checkFinished.remarks).toBe(before.remarks);
+    expect(behindBase.status).not.toBe(before.status);
+    expect(behindBase.remarks).toBe(before.remarks);
     expect(summaryEdited.remarks).not.toBe(before.remarks);
     expect(summaryEdited.status).toBe(before.status);
     expect(replied.remarks).not.toBe(before.remarks);

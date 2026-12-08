@@ -67,6 +67,8 @@ export class PullRequestWatchService extends Context.Service<
       ResolvedTarget & {
         readonly watching: boolean;
         readonly wasWatching: boolean;
+        /** Effective watch hold when watching; reflects server policy if `"merged"` was capped. */
+        readonly until?: PullRequestWatchUntil;
         /** Set when the PR already ended, so no watch was registered. */
         readonly state?: "merged" | "closed";
         /** CI as the start read saw it. Checks that already passed never wake the watch. */
@@ -182,7 +184,13 @@ const make = Effect.gen(function* () {
     }
     if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
       const current = yield* requireThread(thread.id);
-      return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
+      const currentWatch = watchedLink(current)?.watch;
+      return {
+        ...target,
+        watching: currentWatch !== undefined,
+        wasWatching,
+        ...(currentWatch !== undefined && { until: currentWatch.until ?? ("checks" as const) }),
+      };
     }
     // Clients stop watches without this service, so the engine refuses the start when the link
     // was stopped since this call looked, unless by an earlier stop from this service.
@@ -231,10 +239,14 @@ const make = Effect.gen(function* () {
         ),
       );
     const after = yield* requireThread(thread.id);
+    const afterWatch = watchedLink(after)?.watch;
+    const effectiveUntil: PullRequestWatchUntil | undefined =
+      afterWatch === undefined ? undefined : (until ?? afterWatch.until ?? "checks");
     return {
       ...target,
-      watching: watchedLink(after)?.watch !== undefined,
+      watching: afterWatch !== undefined,
       wasWatching,
+      ...(effectiveUntil !== undefined && { until: effectiveUntil }),
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
     };
   }, Effect.scoped);

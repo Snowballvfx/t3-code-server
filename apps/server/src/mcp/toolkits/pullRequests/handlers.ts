@@ -77,6 +77,7 @@ import {
   type ThreadPullRequestEntry,
   alreadyEndedWatchNext,
   CHECKS_ALREADY_PASSED_WATCH_NEXT,
+  UNTIL_MERGE_DISABLED_WATCH_NEXT,
   CHILD_PULL_REQUEST_REPORT_NEXT,
 } from "./tools.ts";
 
@@ -474,13 +475,24 @@ const make = Effect.gen(function* () {
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
       .pipe(
-        Effect.map((result) =>
-          result.state !== undefined
-            ? { ...result, next: alreadyEndedWatchNext(result.state) }
-            : result.checksState === "passing"
-              ? { ...result, next: CHECKS_ALREADY_PASSED_WATCH_NEXT }
-              : result,
-        ),
+        Effect.map((result) => {
+          if (result.state !== undefined) {
+            return { ...result, next: alreadyEndedWatchNext(result.state) };
+          }
+          const notes: Array<string> = [];
+          if (result.checksState === "passing") {
+            notes.push(CHECKS_ALREADY_PASSED_WATCH_NEXT);
+          }
+          if (
+            watching &&
+            input.until === "merged" &&
+            result.watching &&
+            result.until === "checks"
+          ) {
+            notes.push(UNTIL_MERGE_DISABLED_WATCH_NEXT);
+          }
+          return notes.length > 0 ? { ...result, next: notes.join(" ") } : result;
+        }),
         Effect.catchTags({
           PullRequestWatchThreadNotFoundError: (error) =>
             threadNotFound(engine, scope, error.threadId, error.message),

@@ -281,6 +281,12 @@ export const WatchPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   watching: Schema.Boolean,
   wasWatching: Schema.Boolean,
+  until: Schema.optional(
+    PullRequestWatchUntil.annotate({
+      description:
+        'Effective watch hold ("checks" or "merged"). May be "checks" if the server disables watching until merge.',
+    }),
+  ),
   state: Schema.optional(
     Schema.Literals(["merged", "closed"]).annotate({
       description: "The PR already ended, so nothing was watched.",
@@ -296,6 +302,9 @@ export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
 
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
+
+export const UNTIL_MERGE_DISABLED_WATCH_NEXT =
+  'This server disables watching until merge, so this watch is capped at "checks" and will not keep the thread waiting once checks pass.';
 
 export const ThreadPullRequestEntry = Schema.Struct({
   ...PullRequestIdentity,
