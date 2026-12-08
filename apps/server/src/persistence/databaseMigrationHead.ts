@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 
+import { reconciledForkMigrationHistory } from "./forkMigrations.ts";
 import { migrationManifest } from "./Migrations.ts";
 
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
@@ -43,7 +44,7 @@ export function recordedMigrations(
  * build may have recorded more than this build knows. Undefined when the database is unreadable. */
 export function databaseMigrationHead(databasePath: string): number | undefined {
   const recorded = recordedMigrations(databasePath);
-  return recorded === null
-    ? undefined
-    : Math.max(BUILD_MIGRATION_HEAD, ...recorded.map(({ id }) => id));
+  if (recorded === null) return undefined;
+  const reconciled = reconciledForkMigrationHistory(recorded);
+  return Math.max(BUILD_MIGRATION_HEAD, ...reconciled.map(({ id }) => id));
 }
