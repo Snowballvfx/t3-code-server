@@ -98,6 +98,28 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           .status,
       ).toBe("ready");
 
+      // Startup reconciles legacy fork 131_SidebarLineageIndexes, so it must not block preflight.
+      const legacyFork = path.join(path.dirname(databasePath), "legacy-fork.sqlite");
+      const legacyForkDb = new NodeSqlite.DatabaseSync(legacyFork);
+      legacyForkDb.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      const insertLegacyFork = legacyForkDb.prepare(
+        "INSERT INTO effect_sql_migrations VALUES (?, ?)",
+      );
+      for (const [id, name] of migrationManifest.filter(([id]) => id <= 130)) {
+        insertLegacyFork.run(id, name);
+      }
+      insertLegacyFork.run(131, "SidebarLineageIndexes");
+      legacyForkDb.close();
+      expect(
+        runServicePreflight({
+          databasePath: legacyFork,
+          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+        }).status,
+      ).toBe("ready");
+      expect(databaseMigrationHead(legacyFork)).toBe(BUILD_MIGRATION_HEAD);
+
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");
       db.close();
